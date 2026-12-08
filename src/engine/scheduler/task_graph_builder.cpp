@@ -111,6 +111,10 @@ void TaskGraphBuilder::preload(std::vector<Executer::TaskGroup>& taskGroups) con
         taskGroup.plugin = executor.registry->getPlugin(taskGroup.system);
         if (taskGroup.plugin == nullptr) {
             taskGroup.pluginLoadFailed = true;
+            continue;
+        }
+        if (!executor.resolveTaskGroupArtifact(taskGroup)) {
+            taskGroup.artifactResolutionFailed = true;
         }
     }
 }

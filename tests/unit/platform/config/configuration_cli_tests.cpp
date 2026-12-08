@@ -451,14 +451,15 @@ TEST_CASE("configuration consumes CLI flags with positional and inline values", 
         }
     }
 
-    SECTION("invalid score value is ignored and unknown flag is rejected") {
+    SECTION("invalid score value is rejected and unknown flag is rejected") {
         const std::vector<std::string> arguments {"--score-threshold", "oops"};
         std::size_t index = 0;
         ReqPackConfigOverrides overrides;
 
-        REQUIRE(consume_cli_config_flag(arguments, index, overrides));
+        REQUIRE_FALSE(consume_cli_config_flag(arguments, index, overrides));
+        REQUIRE(overrides.errorMessage.has_value());
+        CHECK(overrides.errorMessage->find("invalid value for --score-threshold") != std::string::npos);
         CHECK_FALSE(overrides.scoreThreshold.has_value());
-        CHECK(index == 1);
 
         const std::vector<std::string> unknown {"--not-a-real-flag"};
         index = 0;
@@ -1180,7 +1181,11 @@ TEST_CASE("cli parses token vectors and defaults list and outdated to all system
         REQUIRE(listed.size() == 1);
         CHECK(listed.front().action == ActionType::LIST);
         CHECK(listed.front().system == "dnf");
-        CHECK(listed.front().flags == std::vector<std::string> {"arch=noarch", "type=doc", "type=devel"});
+        CHECK(listed.front().flags ==
+              std::vector<std::string> {"arch=noarch", "type=doc", "__reqpack-artifact:type=devel",
+                                        "__reqpack-artifact:explicit-type=1"});
+        CHECK(listed.front().artifact.typeExplicit);
+        CHECK(listed.front().artifact.type == std::optional<std::string> {"devel"});
 
         const std::vector<Request> outdated = cli.parse(
             std::vector<std::string> {"outdated", "dnf", "--arch", "x86_64", "--arch", "noarch", "--type", "doc"},
@@ -1528,4 +1533,111 @@ TEST_CASE("list without system skips catalog-only registry plugins", "[unit][cli
     CHECK(std::find(allSystems.begin(), allSystems.end(), "rqp") != allSystems.end());
     CHECK(std::find(allSystems.begin(), allSystems.end(), "dnf") != allSystems.end());
     CHECK(std::find(allSystems.begin(), allSystems.end(), "huggingface") == allSystems.end());
+}
+
+TEST_CASE("cli parses artifact scopes types and project directories", "[unit][cli][parse][artifact]") {
+    Cli cli;
+    ReqPackConfig config = default_reqpack_config();
+
+    SECTION("project scope is a boolean flag") {
+        const std::vector<Request> requests =
+            cli.parse(std::vector<std::string> {"install", "-p", "npm", "express"}, config);
+        REQUIRE_FALSE(cli.parseFailed());
+        REQUIRE(requests.size() == 1);
+        CHECK(requests.front().system == "npm");
+        CHECK(requests.front().packages == std::vector<std::string> {"express"});
+        CHECK(requests.front().artifact.scopeExplicit);
+        CHECK(requests.front().artifact.scope == std::optional<std::string> {"project"});
+        CHECK(std::find(requests.front().flags.begin(), requests.front().flags.end(),
+                        "__reqpack-artifact:scope=project") != requests.front().flags.end());
+    }
+
+    SECTION("user global and system scopes") {
+        const std::vector<Request> user =
+            cli.parse(std::vector<std::string> {"install", "-g", "npm", "typescript"}, config);
+        REQUIRE(user.size() == 1);
+        CHECK(user.front().artifact.scope == std::optional<std::string> {"user"});
+
+        const std::vector<Request> system =
+            cli.parse(std::vector<std::string> {"install", "-S", "dnf", "curl"}, config);
+        REQUIRE(system.size() == 1);
+        CHECK(system.front().artifact.scope == std::optional<std::string> {"system"});
+    }
+
+    SECTION("conflicting scope flags fail") {
+        CHECK(cli.parse(std::vector<std::string> {"install", "-g", "-p", "npm", "express"}, config).empty());
+        CHECK(cli.parseFailed());
+        CHECK(cli.lastParseError().rfind("invalid value", 0) == 0);
+    }
+
+    SECTION("project directory env cache and group") {
+        const std::vector<Request> requests =
+            cli.parse(std::vector<std::string> {"install", "-C", "/tmp/proj", "-p", "--group", "dev", "npm", "express"},
+                      config);
+        REQUIRE_FALSE(cli.parseFailed());
+        REQUIRE(requests.size() == 1);
+        CHECK(requests.front().artifact.dir == "/tmp/proj");
+        CHECK(requests.front().artifact.group == std::optional<std::string> {"dev"});
+        CHECK(requests.front().artifact.groupExplicit);
+
+        const std::vector<Request> env =
+            cli.parse(std::vector<std::string> {"install", "-e", "devbox", "npm", "express"}, config);
+        REQUIRE(env.size() == 1);
+        CHECK(env.front().artifact.scope == std::optional<std::string> {"env"});
+        CHECK(env.front().artifact.envName == std::optional<std::string> {"devbox"});
+
+        const std::vector<Request> cache =
+            cli.parse(std::vector<std::string> {"update", "--cache", "rqp", "librqp"}, config);
+        REQUIRE(cache.size() == 1);
+        CHECK(cache.front().artifact.scope == std::optional<std::string> {"cache"});
+    }
+
+    SECTION("artifact type validation") {
+        const std::vector<Request> typed =
+            cli.parse(std::vector<std::string> {"install", "-t", "asset/png", "rqp", "icon"}, config);
+        REQUIRE_FALSE(cli.parseFailed());
+        REQUIRE(typed.size() == 1);
+        CHECK(typed.front().artifact.type == std::optional<std::string> {"asset/png"});
+
+        const std::vector<Request> longType =
+            cli.parse(std::vector<std::string> {"install", "--type", "lib", "rqp", "librqp"}, config);
+        REQUIRE(longType.size() == 1);
+        CHECK(longType.front().artifact.type == std::optional<std::string> {"lib"});
+
+        CHECK(cli.parse(std::vector<std::string> {"install", "-t", "nope", "rqp", "icon"}, config).empty());
+        CHECK(cli.parseFailed());
+        CHECK(cli.lastParseError().rfind("invalid value", 0) == 0);
+    }
+
+    SECTION("project list without a backend does not target rqp") {
+        const std::vector<Request> listed = cli.parse(std::vector<std::string> {"list", "-p"}, config);
+        REQUIRE_FALSE(cli.parseFailed());
+        REQUIRE(listed.size() == 1);
+        CHECK(listed.front().system.empty());
+        CHECK(listed.front().artifact.scope == std::optional<std::string> {"project"});
+
+        const std::vector<Request> aliased = cli.parse(std::vector<std::string> {"ls", "-p", "-C", "/tmp/app"}, config);
+        REQUIRE(aliased.size() == 1);
+        CHECK(aliased.front().action == ActionType::LIST);
+        CHECK(aliased.front().system.empty());
+        CHECK(aliased.front().artifact.dir == "/tmp/app");
+    }
+
+    SECTION("bare list group flag stays a display flag") {
+        const std::vector<Request> requests = cli.parse(std::vector<std::string> {"list", "npm", "--group"}, config);
+        REQUIRE_FALSE(cli.parseFailed());
+        REQUIRE(requests.size() == 1);
+        CHECK(std::find(requests.front().flags.begin(), requests.front().flags.end(), "group") !=
+              requests.front().flags.end());
+        CHECK_FALSE(requests.front().artifact.groupExplicit);
+    }
+
+    SECTION("non-core list type remains a package class filter") {
+        const std::vector<Request> requests =
+            cli.parse(std::vector<std::string> {"list", "dnf", "--type", "doc"}, config);
+        REQUIRE(requests.size() == 1);
+        CHECK(std::find(requests.front().flags.begin(), requests.front().flags.end(), "type=doc") !=
+              requests.front().flags.end());
+        CHECK_FALSE(requests.front().artifact.typeExplicit);
+    }
 }

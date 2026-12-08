@@ -2,6 +2,7 @@
 
 #include "executor_internal.h"
 
+#include "platform/common/artifact_context.h"
 #include "engine/resolution/request_resolution.h"
 #include "workflows/query/package_search_query.h"
 #include "ecosystem/registry/registry_database.h"
@@ -157,7 +158,39 @@ PackageInfo package_info_from_registry_record(const RegistryRecord& record, cons
 
 } // namespace
 
+namespace {
+
+void annotate_rqp_catalog(Registry* registry, std::vector<PackageInfo>& items) {
+    if (registry == nullptr) {
+        return;
+    }
+    const std::vector<std::string> names = registry->getAvailableNames();
+    for (PackageInfo& item : items) {
+        if (item.packageType == "alias") {
+            continue;
+        }
+        if (std::find(names.begin(), names.end(), item.name) == names.end()) {
+            continue;
+        }
+        if (registry->getPlugin(item.name) == nullptr && !registry->loadPlugin(item.name)) {
+            continue;
+        }
+        IPlugin* plugin = registry->getPlugin(item.name);
+        if (plugin == nullptr) {
+            continue;
+        }
+        annotate_declared_capabilities(item, plugin->capabilities());
+    }
+}
+
+}  // namespace
+
 std::vector<PackageInfo> Executer::list(const Request& request) const {
+    const ArtifactSelection requestedSelection = this->selectionForRequest(request);
+    if (request.system.empty() && requestedSelection.scopeExplicit && requestedSelection.scope == "project") {
+        return this->listProjectScope(request);
+    }
+
     std::string resolutionError;
     const std::optional<Request> resolvedRequest = this->resolveRequest(request, &resolutionError);
     if (!resolvedRequest.has_value()) {
@@ -171,11 +204,23 @@ std::vector<PackageInfo> Executer::list(const Request& request) const {
         return {};
     }
     IPlugin* plugin = this->registry->getPlugin(resolvedRequest->system);
-    TaskGroup taskGroup {.action = ActionType::LIST, .system = resolvedRequest->system};
+    TaskGroup taskGroup {.action = ActionType::LIST, .system = resolvedRequest->system, .plugin = plugin};
     taskGroup.flags = resolvedRequest->flags;
+    append_artifact_selection_flags(taskGroup.flags, this->selectionForRequest(*resolvedRequest));
+    if (!this->resolveTaskGroupArtifact(taskGroup)) {
+        return {};
+    }
     std::vector<PackageInfo> results = plugin->list(this->buildPluginContext(plugin, taskGroup));
+    if (taskGroup.artifact.has_value()) {
+        apply_artifact_context_to_packages(results, taskGroup.artifact.value());
+    }
+    filter_packages_by_artifact_type(results, this->selectionForRequest(*resolvedRequest));
     results = apply_requested_package_subset(std::move(results), resolvedRequest->packages);
-    return apply_package_result_filters(std::move(results), resolvedRequest->flags);
+    results = apply_package_result_filters(std::move(results), resolvedRequest->flags);
+    if (resolvedRequest->system == "rqp") {
+        annotate_rqp_catalog(this->registry, results);
+    }
+    return results;
 }
 
 std::vector<PackageInfo> Executer::outdated(const Request& request) const {
@@ -192,9 +237,17 @@ std::vector<PackageInfo> Executer::outdated(const Request& request) const {
         return {};
     }
     IPlugin* plugin = this->registry->getPlugin(resolvedRequest->system);
-    TaskGroup taskGroup {.action = ActionType::OUTDATED, .system = resolvedRequest->system};
+    TaskGroup taskGroup {.action = ActionType::OUTDATED, .system = resolvedRequest->system, .plugin = plugin};
     taskGroup.flags = resolvedRequest->flags;
+    append_artifact_selection_flags(taskGroup.flags, this->selectionForRequest(*resolvedRequest));
+    if (!this->resolveTaskGroupArtifact(taskGroup)) {
+        return {};
+    }
     std::vector<PackageInfo> results = plugin->outdated(this->buildPluginContext(plugin, taskGroup));
+    if (taskGroup.artifact.has_value()) {
+        apply_artifact_context_to_packages(results, taskGroup.artifact.value());
+    }
+    filter_packages_by_artifact_type(results, this->selectionForRequest(*resolvedRequest));
     results = apply_requested_package_subset(std::move(results), resolvedRequest->packages);
     return apply_package_result_filters(std::move(results), resolvedRequest->flags);
 }
@@ -247,14 +300,29 @@ PackageInfo Executer::info(const Request& request) const {
     const std::string packageName =
         resolvedRequest->packages.empty() ? std::string {} : resolvedRequest->packages.front();
     if (packageName.empty()) {
+        PackageInfo info;
         RegistryDatabase database(this->config);
         if (database.ensureReady()) {
             if (const std::optional<RegistryRecord> record = database.getRecord(resolvedRequest->system);
                 record.has_value()) {
-                return package_info_from_registry_record(record.value(), resolvedRequest->system);
+                info = package_info_from_registry_record(record.value(), resolvedRequest->system);
             }
         }
-        return plugin->info(this->buildPluginContext(plugin, taskGroup), resolvedRequest->system);
+        if (info.name.empty() && info.summary.empty()) {
+            info = plugin->info(this->buildPluginContext(plugin, taskGroup), resolvedRequest->system);
+        }
+        const PluginCapabilities capabilities = plugin->capabilities();
+        if (capabilities.present && info.name.empty() && info.summary.empty() && info.description.empty()) {
+            info.system = resolvedRequest->system;
+            info.name = resolvedRequest->system;
+            info.summary = plugin->getName();
+            info.description = info.summary;
+            info.packageType = "plugin";
+            info.status = "installed";
+            info.installed = "true";
+        }
+        annotate_declared_capabilities(info, capabilities);
+        return info;
     }
     return plugin->info(this->buildPluginContext(plugin, taskGroup), packageName);
 }

@@ -15,6 +15,7 @@ bool Executer::execute(Graph* graph) {
     if (graph == nullptr) {
         return false;
     }
+    this->clearArtifactFailure();
 
     const int requestedItemCount = this->requestedItemCount;
     const bool inputAlreadyFiltered = this->inputAlreadyFiltered;
@@ -132,8 +133,24 @@ bool Executer::execute(Graph* graph) {
     std::vector<TransactionRecord> allRecords = records;
     allRecords.insert(allRecords.end(), orphanRemovalRecords.begin(), orphanRemovalRecords.end());
     if (jsonOutput && !inputAlreadyFiltered) {
-        const std::vector<TransactionRecord> alreadySatisfiedRecords =
+        std::vector<TransactionRecord> alreadySatisfiedRecords =
             this->buildAlreadySatisfiedRecords(allTaskGroups, taskGroups);
+        for (TransactionRecord& record : alreadySatisfiedRecords) {
+            for (const TaskGroup& taskGroup : allTaskGroups) {
+                if (taskGroup.system != record.system) {
+                    continue;
+                }
+                const bool matches = std::any_of(taskGroup.packages.begin(), taskGroup.packages.end(),
+                                                 [&](const Package& package) { return package.name == record.packageName; });
+                if (!matches) {
+                    continue;
+                }
+                std::vector<TransactionRecord> slice {record};
+                this->finalizeTransactionRecords(slice, taskGroup, true);
+                record = slice.front();
+                break;
+            }
+        }
         allRecords.insert(allRecords.end(), alreadySatisfiedRecords.begin(), alreadySatisfiedRecords.end());
     }
 
@@ -156,6 +173,10 @@ bool Executer::execute(Graph* graph) {
                               ? run_result_status_skipped(record.action)
                               : run_result_status_for_action(record.action, success, this->config.execution.dryRun);
             item.errorMessage = record.errorMessage;
+            item.scope = record.scope;
+            item.type = record.artifactType;
+            item.paths = record.paths;
+            item.hasPaths = record.hasPaths;
             document.items.push_back(std::move(item));
         }
         emit_run_result_json(document);

@@ -7,6 +7,7 @@
 #include "ecosystem/registry/registry_database_store.h"
 #include "engine/security/security_bridge.h"
 #include <rqp/security/security_gateway_service.h>
+#include "engine/scheduler/executor.h"
 #include "engine/scheduler/executor_internal.h"
 #include "output/diagnostic.h"
 #include "output/logger.h"
@@ -356,7 +357,8 @@ void display_already_satisfied_session(const std::vector<Request>& requests, con
 }
 
 RunResultJsonDocument build_already_satisfied_json(const std::vector<Request>& requests, const Registry& registry,
-                                                   ActionType action, bool dryRun) {
+                                                   ActionType action, bool dryRun, ::Executer* executor,
+                                                   bool enrichPaths) {
     RunResultJsonDocument document;
     document.ok = true;
     document.dryRun = dryRun;
@@ -388,8 +390,18 @@ RunResultJsonDocument build_already_satisfied_json(const std::vector<Request>& r
             item.name = name;
             item.version = version;
             item.status = run_result_status_skipped(action);
+            if (request.artifact.scopeExplicit && request.artifact.scope.has_value()) {
+                item.scope = request.artifact.scope.value();
+            }
+            if (request.artifact.typeExplicit && request.artifact.type.has_value() &&
+                request.artifact.type.value() != "any") {
+                item.type = request.artifact.type.value();
+            }
             document.items.push_back(std::move(item));
         }
+    }
+    if (enrichPaths && executor != nullptr) {
+        executor->enrichRunResultItemsFromInstalledList(document.items, requests);
     }
     return document;
 }

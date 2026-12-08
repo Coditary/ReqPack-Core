@@ -23,6 +23,7 @@ std::vector<Executer::TransactionRecord> TransactionalRunner::runTaskGroup(const
             Logger::instance().diagnostic(plugin_group_failure_diagnostic(
                 taskGroup.system, "Local target install failed for system '" + taskGroup.system + "'",
                 "Plugin could not process requested local file or archive target."));
+            executor.finalizeTransactionRecords(failureRecords, taskGroup, false);
             return failureRecords;
         }
 
@@ -30,6 +31,7 @@ std::vector<Executer::TransactionRecord> TransactionalRunner::runTaskGroup(const
         for (Executer::TransactionRecord& record : successRecords) {
             record.runId = runId;
         }
+        executor.finalizeTransactionRecords(successRecords, taskGroup, true);
         return successRecords;
     }
 
@@ -46,6 +48,7 @@ std::vector<Executer::TransactionRecord> TransactionalRunner::runTaskGroup(const
         for (Executer::TransactionRecord& record : successRecords) {
             record.runId = runId;
         }
+        executor.finalizeTransactionRecords(successRecords, resultTaskGroup, true);
         records.insert(records.end(), successRecords.begin(), successRecords.end());
     };
 
@@ -60,6 +63,7 @@ std::vector<Executer::TransactionRecord> TransactionalRunner::runTaskGroup(const
             record.runId = runId;
             record.errorMessage = errorMessage;
         }
+        executor.finalizeTransactionRecords(failureRecords, resultTaskGroup, false);
         records.insert(records.end(), failureRecords.begin(), failureRecords.end());
     };
 
@@ -71,6 +75,7 @@ std::vector<Executer::TransactionRecord> TransactionalRunner::runTaskGroup(const
             record.runId = runId;
             record.errorMessage = errorMessage;
         }
+        executor.finalizeTransactionRecords(failureRecords, resultTaskGroup, false);
         records.insert(records.end(), failureRecords.begin(), failureRecords.end());
     };
 

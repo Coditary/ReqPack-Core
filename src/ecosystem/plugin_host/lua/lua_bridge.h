@@ -22,6 +22,7 @@ class LuaBridge : public IPlugin, public IPluginRuntimeHost {
     std::string m_pluginDirectory;
     std::string m_scriptPath;
     std::optional<PluginSecurityMetadata> m_securityMetadata;
+    PluginCapabilities m_artifactCapabilities {};
     std::vector<std::string> m_fileExtensions;
     ReqPackConfig m_config;
     Logger& m_logger;
@@ -62,6 +63,10 @@ class LuaBridge : public IPlugin, public IPluginRuntimeHost {
     std::vector<std::string> getFileExtensions() const override {
         return m_fileExtensions;
     }
+    PluginCapabilities capabilities() const override {
+        return m_artifactCapabilities;
+    }
+    std::optional<std::string> resolveArtifactScope(const std::string& directory) const override;
 
     std::vector<Package> getRequirements() override;
     std::vector<std::string> getCategories() override;

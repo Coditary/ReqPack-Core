@@ -6,8 +6,10 @@
 #include "ecosystem/registry/registry.h"
 #include <rqp/security/security_gateway_service.h>
 #include "ecosystem/state/transaction_database.h"
+#include "output/run_result_json.h"
 
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -23,6 +25,10 @@ class Executer {
         std::string packageVersion;
         std::string status;
         std::string errorMessage;
+        std::string scope;
+        std::string artifactType;
+        ArtifactPaths paths {};
+        bool hasPaths {false};
     };
 
     struct TaskGroup {
@@ -36,6 +42,8 @@ class Executer {
         bool pluginLoadFailed {false};
         // Non-nix systems that originally depended on this nix group (Windows soft-skip consumers).
         std::vector<std::string> nixSoftSkipConsumers;
+        std::optional<ArtifactContext> artifact;
+        bool artifactResolutionFailed {false};
     };
 
     struct TaskGroupPlan {
@@ -52,6 +60,9 @@ class Executer {
     mutable int requestedItemCount {0};
     mutable bool inputAlreadyFiltered {false};
     mutable std::vector<std::string> requestedItemIds {};
+    mutable int artifactFailureExitCode_ {0};
+    mutable std::string artifactFailureMessage_;
+    mutable std::string artifactFailureHint_;
 
     void startTransactionDb() const;
     bool canWriteToVirtualFileSystem() const;
@@ -89,10 +100,16 @@ class Executer {
                                      const std::vector<TaskGroup>& plannedTaskGroups,
                                      const std::vector<TransactionRecord>& records) const;
     bool dispatchTaskGroupToPlugin(const TaskGroup& taskGroup) const;
+    bool resolveTaskGroupArtifact(TaskGroup& taskGroup) const;
+    void reportArtifactFailure(const std::string& error, const std::string& hint) const;
+    std::vector<PackageInfo> listProjectScope(const Request& request) const;
+    ArtifactSelection selectionForRequest(const Request& request) const;
     std::vector<TransactionRecord> buildSuccessRecords(const TaskGroup& taskGroup) const;
     std::vector<TransactionRecord> buildFailureRecords(const TaskGroup& taskGroup) const;
     std::vector<TransactionRecord> buildAlreadySatisfiedRecords(const std::vector<TaskGroup>& allTaskGroups,
                                  const std::vector<TaskGroup>& executableTaskGroups) const;
+    void finalizeTransactionRecords(std::vector<TransactionRecord>& records, const TaskGroup& taskGroup,
+                                    bool enrichPaths) const;
 
     friend class TaskGraphBuilder;
     friend class ParallelTaskScheduler;
@@ -114,4 +131,10 @@ class Executer {
     std::optional<Package> resolvePackage(const Request& request, const Package& package) const;
     bool ensurePackages(const std::vector<Package>& packages) const;
     bool installRqpLocal(const std::string& localPath) const;
+    int artifactFailureExitCode() const;
+    const std::string& artifactFailureMessage() const;
+    const std::string& artifactFailureHint() const;
+    void clearArtifactFailure() const;
+    void enrichRunResultItemsFromInstalledList(std::vector<RunResultJsonItem>& items,
+                                               const std::vector<Request>& requests) const;
 };

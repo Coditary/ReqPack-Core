@@ -2,9 +2,11 @@
 
 #include "executor_internal.h"
 
+#include "platform/common/artifact_context.h"
 #include "platform/host/host_info.h"
 #include "engine/planner/planner_platform_policy.h"
 #include "output/logger.h"
+#include "output/run_result_json.h"
 
 #include <algorithm>
 #include <set>
@@ -23,32 +25,51 @@ PluginCallContext Executer::buildPluginContext(IPlugin* plugin, const TaskGroup&
         itemId = package_item_id(taskGroup.system, taskGroup.packages.front());
     }
 
-    return PluginCallContext {.pluginId = plugin->getPluginId(),
-                              .pluginDirectory = plugin->getPluginDirectory(),
-                              .scriptPath = plugin->getScriptPath(),
-                              .flags = taskGroup.flags,
-                              .host = plugin->getRuntimeHost(),
-                              .proxy = proxy_config_for_system(this->config, plugin->getPluginId()),
-                              .currentItemId = itemId,
-                              .repositories = repositories_for_ecosystem(this->config, plugin->getPluginId()),
-                              .hostInfo = HostInfoService::currentSnapshot(),
-                              .runtimeActions =
-                                  PluginRuntimeActions {
-                                      .ensurePackages =
-                                          [this](const std::vector<Package>& packages) {
-                                              return this->ensurePackages(packages);
-                                          },
-                                      .installRqpLocal =
-                                          [this](const std::string& localPath) {
-                                              return this->installRqpLocal(localPath);
-                                          },
-                                  }};
+    PluginCallContext context {.pluginId = plugin->getPluginId(),
+                               .pluginDirectory = plugin->getPluginDirectory(),
+                               .scriptPath = plugin->getScriptPath(),
+                               .flags = strip_artifact_selection_flags(taskGroup.flags),
+                               .host = plugin->getRuntimeHost(),
+                               .proxy = proxy_config_for_system(this->config, plugin->getPluginId()),
+                               .currentItemId = itemId,
+                               .repositories = repositories_for_ecosystem(this->config, plugin->getPluginId()),
+                               .hostInfo = HostInfoService::currentSnapshot(),
+                               .runtimeActions =
+                                   PluginRuntimeActions {
+                                       .ensurePackages =
+                                           [this](const std::vector<Package>& packages) {
+                                               return this->ensurePackages(packages);
+                                           },
+                                       .installRqpLocal =
+                                           [this](const std::string& localPath) {
+                                               return this->installRqpLocal(localPath);
+                                           },
+                                   }};
+    if (taskGroup.artifact.has_value()) {
+        context.artifact = taskGroup.artifact.value();
+    }
+    return context;
 }
 
 std::vector<Executer::TransactionRecord> Executer::executeTaskGroup(const TaskGroup& taskGroup,
                                                                     const std::string& runId) const {
     if (taskGroup.packages.empty() && !taskGroup.usesLocalTarget) {
         return {};
+    }
+
+    if (taskGroup.artifactResolutionFailed) {
+        std::vector<TransactionRecord> records = this->buildFailureRecords(taskGroup);
+        const std::string message = this->artifactFailureMessage_.empty() ? std::string {"artifact scope resolution failed"}
+                                                                          : this->artifactFailureMessage_;
+        for (TransactionRecord& record : records) {
+            record.runId = runId;
+            record.errorMessage = message;
+            if (!this->artifactFailureHint_.empty()) {
+                record.errorMessage += "\n" + this->artifactFailureHint_;
+            }
+        }
+        this->finalizeTransactionRecords(records, taskGroup, false);
+        return records;
     }
 
     if (planner_platform::softSkipNixInstalls() && is_install_like_action(taskGroup.action) &&
@@ -97,6 +118,7 @@ std::vector<Executer::TransactionRecord> Executer::executeTaskGroup(const TaskGr
                 record.errorMessage = "security gateway action failed";
             }
         }
+        this->finalizeTransactionRecords(records, taskGroup, ok);
         return records;
     }
 
@@ -108,6 +130,7 @@ std::vector<Executer::TransactionRecord> Executer::executeTaskGroup(const TaskGr
             record.runId = runId;
             record.errorMessage = "plugin load failed";
         }
+        this->finalizeTransactionRecords(records, taskGroup, false);
         Logger::instance().diagnostic(plugin_group_failure_diagnostic(
             taskGroup.system, "Plugin '" + taskGroup.system + "' failed to load",
             "run.lua has a syntax error, a missing required function, or the plugin directory is incomplete. "
@@ -132,6 +155,7 @@ std::vector<Executer::TransactionRecord> Executer::executeTaskGroup(const TaskGr
         for (TransactionRecord& record : records) {
             record.runId = runId;
         }
+        this->finalizeTransactionRecords(records, taskGroup, false);
         return records;
     }
 
@@ -145,6 +169,7 @@ std::vector<Executer::TransactionRecord> Executer::executeTaskGroup(const TaskGr
             record.runId = runId;
             record.errorMessage = "plugin action failed";
         }
+        this->finalizeTransactionRecords(records, taskGroup, false);
         Logger::instance().diagnostic(plugin_group_failure_diagnostic(
             taskGroup.system, "Plugin action failed for system '" + taskGroup.system + "'",
             "Plugin loaded but returned failure while processing requested action."));
@@ -155,6 +180,7 @@ std::vector<Executer::TransactionRecord> Executer::executeTaskGroup(const TaskGr
     for (TransactionRecord& record : records) {
         record.runId = runId;
     }
+    this->finalizeTransactionRecords(records, taskGroup, true);
     return records;
 }
 
@@ -166,7 +192,15 @@ bool Executer::dispatchTaskGroupToPlugin(const TaskGroup& taskGroup) const {
     if (plugin == nullptr) {
         return false;
     }
-    const PluginCallContext context = this->buildPluginContext(plugin, taskGroup);
+    TaskGroup prepared = taskGroup;
+    if (!prepared.artifact.has_value() && !prepared.artifactResolutionFailed &&
+        !this->resolveTaskGroupArtifact(prepared)) {
+        return false;
+    }
+    if (prepared.artifactResolutionFailed) {
+        return false;
+    }
+    const PluginCallContext context = this->buildPluginContext(plugin, prepared);
 
     switch (taskGroup.action) {
     case ActionType::INSTALL:
@@ -259,12 +293,19 @@ Executer::buildAlreadySatisfiedRecords(const std::vector<TaskGroup>& allTaskGrou
                 }
             }
 
-            records.push_back(TransactionRecord {.runId = {},
-                                                 .system = taskGroup.system,
-                                                 .action = taskGroup.action,
-                                                 .packageName = package.name,
-                                                 .packageVersion = version,
-                                                 .status = "skipped"});
+            TransactionRecord record {.runId = {},
+                                      .system = taskGroup.system,
+                                      .action = taskGroup.action,
+                                      .packageName = package.name,
+                                      .packageVersion = version,
+                                      .status = "skipped"};
+            if (taskGroup.artifact.has_value() && !taskGroup.artifact->legacy) {
+                record.scope = taskGroup.artifact->scope;
+                if (!taskGroup.artifact->type.empty() && taskGroup.artifact->type != "any") {
+                    record.artifactType = taskGroup.artifact->type;
+                }
+            }
+            records.push_back(std::move(record));
         }
     }
 
@@ -285,4 +326,124 @@ std::vector<Executer::TransactionRecord> Executer::buildFailureRecords(const Tas
     }
 
     return records;
+}
+
+void Executer::finalizeTransactionRecords(std::vector<TransactionRecord>& records, const TaskGroup& taskGroup,
+                                          bool enrichPaths) const {
+    if (!taskGroup.artifact.has_value() || taskGroup.artifact->legacy) {
+        return;
+    }
+    const ArtifactContext& context = taskGroup.artifact.value();
+    for (TransactionRecord& record : records) {
+        if (record.scope.empty()) {
+            record.scope = context.scope;
+        }
+        if (record.artifactType.empty() && !context.type.empty() && context.type != "any") {
+            record.artifactType = context.type;
+        }
+    }
+
+    const bool shouldListEnrich = enrichPaths && this->config.display.jsonOutput;
+    if (!shouldListEnrich || this->registry == nullptr) {
+        return;
+    }
+
+    IPlugin* plugin = taskGroup.plugin;
+    if (plugin == nullptr) {
+        if (this->registry->getPlugin(taskGroup.system) == nullptr || !this->registry->loadPlugin(taskGroup.system)) {
+            return;
+        }
+        plugin = this->registry->getPlugin(taskGroup.system);
+    }
+    if (plugin == nullptr) {
+        return;
+    }
+
+    TaskGroup listGroup = taskGroup;
+    listGroup.action = ActionType::LIST;
+    listGroup.flags.push_back(INTERNAL_SILENT_RUNTIME_FLAG);
+    std::vector<PackageInfo> listed = plugin->list(this->buildPluginContext(plugin, listGroup));
+    apply_artifact_context_to_packages(listed, context);
+
+    for (TransactionRecord& record : records) {
+        if (record.status != "success" && record.status != "skipped") {
+            continue;
+        }
+        for (const PackageInfo& item : listed) {
+            if (item.name != record.packageName) {
+                continue;
+            }
+            if (item.hasPaths) {
+                record.paths = item.paths;
+                record.hasPaths = true;
+            }
+            if (record.artifactType.empty() && !item.artifactType.empty()) {
+                record.artifactType = item.artifactType;
+            }
+            break;
+        }
+    }
+}
+
+void Executer::enrichRunResultItemsFromInstalledList(std::vector<RunResultJsonItem>& items,
+                                                     const std::vector<Request>& requests) const {
+    if (!this->config.display.jsonOutput || items.empty() || this->registry == nullptr) {
+        return;
+    }
+
+    for (RunResultJsonItem& item : items) {
+        if (item.hasPaths) {
+            continue;
+        }
+        const Request* source = nullptr;
+        for (const Request& request : requests) {
+            if (request.action != ActionType::INSTALL && request.action != ActionType::ENSURE) {
+                continue;
+            }
+            const std::string system = this->registry->resolvePluginName(request.system);
+            if (system != item.system) {
+                continue;
+            }
+            for (const std::string& specifier : request.packages) {
+                const std::size_t versionSeparator = specifier.rfind('@');
+                const std::string name = (versionSeparator == std::string::npos || versionSeparator == 0)
+                                             ? specifier
+                                             : specifier.substr(0, versionSeparator);
+                if (name == item.name) {
+                    source = &request;
+                    break;
+                }
+            }
+            if (source != nullptr) {
+                break;
+            }
+        }
+        if (source == nullptr) {
+            continue;
+        }
+
+        if (this->registry->getPlugin(item.system) == nullptr && !this->registry->loadPlugin(item.system)) {
+            continue;
+        }
+        IPlugin* plugin = this->registry->getPlugin(item.system);
+        if (plugin == nullptr) {
+            continue;
+        }
+
+        TaskGroup listGroup {.action = ActionType::LIST, .system = item.system, .flags = source->flags, .plugin = plugin};
+        if (!this->resolveTaskGroupArtifact(listGroup)) {
+            continue;
+        }
+        listGroup.flags.push_back(INTERNAL_SILENT_RUNTIME_FLAG);
+        std::vector<PackageInfo> listed = plugin->list(this->buildPluginContext(plugin, listGroup));
+        if (listGroup.artifact.has_value()) {
+            apply_artifact_context_to_packages(listed, listGroup.artifact.value());
+        }
+        for (const PackageInfo& package : listed) {
+            if (package.name == item.name) {
+                merge_package_paths_into_run_result_item(item, package);
+                break;
+            }
+        }
+    }
 }

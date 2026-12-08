@@ -2,6 +2,8 @@
 
 #include <rqp/security/security_types.h>
 
+#include "platform/common/artifact_context.h"
+
 #include <optional>
 #include <string>
 #include <utility>
@@ -33,6 +35,7 @@ struct Request {
     std::string localPath;
     bool usesLocalTarget {false};
     RqPackMetadataOverrides packMetadata {};
+    ArtifactSelection artifact {};
 };
 
 struct ProxyResolution {
@@ -77,4 +80,8 @@ struct PackageInfo {
     std::vector<std::string> binaries;
     std::vector<std::string> tags;
     std::vector<std::pair<std::string, std::string>> extraFields;
+    std::string scope;
+    std::string artifactType;
+    ArtifactPaths paths {};
+    bool hasPaths {false};
 };

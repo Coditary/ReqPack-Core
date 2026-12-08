@@ -329,6 +329,7 @@ if(REQPACK_CORE_BUILD_TESTS)
 
     set(REQPACK_CORE_UNIT_TEST_SOURCES
         tests/unit/platform/common/action_tokens_tests.cpp
+        tests/unit/platform/common/artifact_context_tests.cpp
         tests/unit/platform/common/version_compare_tests.cpp
         tests/unit/platform/common/network_environment_tests.cpp
         tests/unit/platform/config/configuration_cli_tests.cpp
@@ -408,6 +409,7 @@ if(REQPACK_CORE_BUILD_TESTS)
     add_executable(reqpack_core_integration_tests
         tests/cpp/test_main.cpp
         tests/integration/engine/scheduler/executor_service_tests.cpp
+        tests/integration/engine/scheduler/artifact_scope_tests.cpp
         ${REQPACK_ORCHESTRATOR_INTEGRATION_TEST_SOURCES}
         tests/integration/ecosystem/plugins/plugin_test_runner_service_tests.cpp
         tests/integration/engine/planning/planner_service_tests.cpp

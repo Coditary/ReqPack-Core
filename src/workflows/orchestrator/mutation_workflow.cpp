@@ -63,7 +63,8 @@ std::optional<int> MutationWorkflow::runEmptyGraphInstallEnsure(const Orchestrat
 
     if (services.config->display.jsonOutput) {
         emit_run_result_json(orchestrator_request_prep::build_already_satisfied_json(
-            requests, *services.registry, action, services.config->execution.dryRun));
+            requests, *services.registry, action, services.config->execution.dryRun, services.executor,
+            services.config->display.jsonOutput));
     } else {
         orchestrator_request_prep::display_already_satisfied_session(requests, *services.registry, action,
                                                                      requestedItemCount);
@@ -86,6 +87,10 @@ int MutationWorkflow::runValidatedExecute(const OrchestratorServices& services, 
     services.executor->setRequestedItemIds(
         orchestrator_request_prep::collect_request_item_ids(requests, *services.registry));
     const bool executeOk = services.executor->execute(graph);
+    const int artifactExit = services.executor->artifactFailureExitCode();
     delete graph;
+    if (!executeOk && artifactExit == 2) {
+        return 2;
+    }
     return executeOk ? 0 : 1;
 }

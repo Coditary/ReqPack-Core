@@ -119,6 +119,25 @@ PackageInfo package_info_from_lua_table(const sol::table& info) {
     packageInfo.channel = info.get_or("channel", std::string {});
     packageInfo.section = info.get_or("section", std::string {});
     packageInfo.packageType = info.get_or("packageType", info.get_or("type", std::string {}));
+    packageInfo.scope = info.get_or("scope", std::string {});
+    packageInfo.artifactType = info.get_or("artifactType", std::string {});
+    if (const sol::object paths = info["paths"]; paths.valid() && paths.is<sol::table>()) {
+        const sol::table pathTable = paths.as<sol::table>();
+        packageInfo.paths.root = pathTable.get_or("root", std::string {});
+        if (const sol::object bin = pathTable["bin"]; bin.valid() && bin.is<sol::table>()) {
+            packageInfo.paths.bin = string_array_from_lua_table(bin.as<sol::table>());
+        }
+        if (const sol::object lib = pathTable["lib"]; lib.valid() && lib.is<sol::table>()) {
+            packageInfo.paths.lib = string_array_from_lua_table(lib.as<sol::table>());
+        }
+        if (const sol::object include = pathTable["include"]; include.valid() && include.is<sol::table>()) {
+            packageInfo.paths.include = string_array_from_lua_table(include.as<sol::table>());
+        }
+        if (const sol::object pkgconfig = pathTable["pkgconfig"]; pkgconfig.valid() && pkgconfig.is<sol::table>()) {
+            packageInfo.paths.pkgconfig = string_array_from_lua_table(pkgconfig.as<sol::table>());
+        }
+        packageInfo.hasPaths = true;
+    }
     packageInfo.architecture = info.get_or("architecture", std::string {});
     packageInfo.targetSystems = info.get_or("targetSystems", std::string {});
     packageInfo.license = info.get_or("license", std::string {});

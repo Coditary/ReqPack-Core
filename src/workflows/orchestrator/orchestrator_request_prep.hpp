@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+class Executer;
+
 namespace orchestrator_request_prep {
 
 void cleanup_temp_files(const std::vector<std::filesystem::path>& tempFiles);
@@ -32,7 +34,9 @@ void expand_update_all_requests(std::vector<Request>& requests, Registry* regist
 std::vector<std::string> collect_request_item_ids(const std::vector<Request>& requests, const Registry& registry);
 void display_already_satisfied_session(const std::vector<Request>& requests, const Registry& registry,
                                        ActionType action, int skippedCount);
+
 RunResultJsonDocument build_already_satisfied_json(const std::vector<Request>& requests, const Registry& registry,
-                                                   ActionType action, bool dryRun);
+                                                   ActionType action, bool dryRun, ::Executer* executor = nullptr,
+                                                   bool enrichPaths = false);
 
 } // namespace orchestrator_request_prep

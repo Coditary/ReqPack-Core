@@ -97,6 +97,10 @@ struct PluginTestCase {
     std::string actionName;
     std::string system;
     std::vector<std::string> flags {};
+    std::optional<std::string> artifactScope;
+    std::string artifactDir;
+    std::optional<std::string> artifactType;
+    std::optional<std::string> artifactGroup;
     std::vector<Package> packages {};
     std::string localPath;
     std::string prompt;
@@ -664,6 +668,10 @@ PluginTestCase load_case_file(const std::filesystem::path& path) {
     }
     testCase.system = optional_string_field(request, "system").value_or(std::string {});
     testCase.flags = string_list_from_table(request["flags"]);
+    testCase.artifactScope = optional_string_field(request, "scope");
+    testCase.artifactDir = optional_string_field(request, "dir").value_or(std::string {});
+    testCase.artifactType = optional_string_field(request, "type");
+    testCase.artifactGroup = optional_string_field(request, "group");
     testCase.localPath = optional_string_field(request, "localPath").value_or(std::string {});
     testCase.prompt = optional_string_field(request, "prompt").value_or(std::string {});
 
@@ -761,7 +769,7 @@ PluginTestCase load_case_file(const std::filesystem::path& path) {
 }
 
 PluginCallContext make_test_context(LuaBridge& bridge, const ReqPackConfig& config, const PluginTestCase& testCase) {
-    return PluginCallContext {
+    PluginCallContext context {
         .pluginId = bridge.getPluginId(),
         .pluginDirectory = bridge.getPluginDirectory(),
         .scriptPath = bridge.getScriptPath(),
@@ -772,6 +780,26 @@ PluginCallContext make_test_context(LuaBridge& bridge, const ReqPackConfig& conf
         .repositories = repositories_for_ecosystem(config, bridge.getPluginId()),
         .hostInfo = HostInfoService::currentSnapshot(),
     };
+    if (testCase.artifactScope.has_value() || !testCase.artifactDir.empty() || testCase.artifactType.has_value() ||
+        testCase.artifactGroup.has_value()) {
+        context.artifact.legacy = false;
+        if (testCase.artifactScope.has_value()) {
+            context.artifact.scope = testCase.artifactScope.value();
+        }
+        context.artifact.dir = testCase.artifactDir;
+        if (testCase.artifactType.has_value()) {
+            const ParsedArtifactType parsed = parse_artifact_type(testCase.artifactType.value());
+            context.artifact.type = parsed.ok ? parsed.full : testCase.artifactType.value();
+            context.artifact.baseType = parsed.ok ? parsed.base : testCase.artifactType.value();
+            if (parsed.ok && !parsed.subtype.empty()) {
+                context.artifact.subtype = parsed.subtype;
+            }
+        }
+        if (testCase.artifactGroup.has_value()) {
+            context.artifact.group = testCase.artifactGroup.value();
+        }
+    }
+    return context;
 }
 
 std::string package_display_name(const PackageInfo& info) {

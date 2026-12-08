@@ -8,6 +8,10 @@
 #include "ecosystem/plugin_host/lua/lua_bridge_binding_helpers.h"
 #include "ecosystem/plugin_host/lua/lua_bridge_value_mapper.h"
 #include <array>
+#include <algorithm>
+#include <filesystem>
+#include <system_error>
+#include <vector>
 
 #include <type_traits>
 
@@ -305,9 +309,10 @@ void LuaBridgeBindings::registerBuiltinTypes() {
         lua_member(&PackageInfo::publishedAt), "updatedAt", lua_member(&PackageInfo::updatedAt), "size",
         lua_member(&PackageInfo::size), "installedSize", lua_member(&PackageInfo::installedSize), "dependencies",
         lua_member(&PackageInfo::dependencies), "optionalDependencies", lua_member(&PackageInfo::optionalDependencies),
-        "provides", lua_member(&PackageInfo::provides), "conflicts", lua_member(&PackageInfo::conflicts), "replaces",
+        "provides",         lua_member(&PackageInfo::provides), "conflicts", lua_member(&PackageInfo::conflicts), "replaces",
         lua_member(&PackageInfo::replaces), "binaries", lua_member(&PackageInfo::binaries), "tags",
-        lua_member(&PackageInfo::tags));
+        lua_member(&PackageInfo::tags), "scope", lua_member(&PackageInfo::scope), "artifactType",
+        lua_member(&PackageInfo::artifactType));
 
     lua.new_usertype<ExecResult>("ExecResult", sol::constructors<ExecResult()>(), "success",
                                  lua_member(&ExecResult::success), "exitCode", lua_member(&ExecResult::exitCode),
@@ -320,7 +325,56 @@ void LuaBridgeBindings::registerContextTypes() {
 
     lua.new_usertype<PluginCallContext>(
         "PluginCallContext", "flags",
-        sol::readonly_property([](const PluginCallContext& context) { return context.flags; }), "plugin",
+        sol::readonly_property([](const PluginCallContext& context) { return context.flags; }), "scope",
+        sol::readonly_property([&lua](const PluginCallContext& context) {
+            if (context.artifact.scope.empty()) {
+                return sol::make_object(lua, sol::lua_nil);
+            }
+            return sol::make_object(lua, context.artifact.scope);
+        }),
+        "dir",
+        sol::readonly_property([&lua](const PluginCallContext& context) {
+            if (context.artifact.dir.empty()) {
+                return sol::make_object(lua, sol::lua_nil);
+            }
+            return sol::make_object(lua, context.artifact.dir);
+        }),
+        "env",
+        sol::readonly_property([&lua](const PluginCallContext& context) {
+            if (!context.artifact.env.has_value() || context.artifact.env->empty()) {
+                return sol::make_object(lua, sol::lua_nil);
+            }
+            return sol::make_object(lua, context.artifact.env.value());
+        }),
+        "type",
+        sol::readonly_property([&lua](const PluginCallContext& context) {
+            if (context.artifact.type.empty()) {
+                return sol::make_object(lua, sol::lua_nil);
+            }
+            return sol::make_object(lua, context.artifact.type);
+        }),
+        "base_type",
+        sol::readonly_property([&lua](const PluginCallContext& context) {
+            if (context.artifact.baseType.empty()) {
+                return sol::make_object(lua, sol::lua_nil);
+            }
+            return sol::make_object(lua, context.artifact.baseType);
+        }),
+        "subtype",
+        sol::readonly_property([&lua](const PluginCallContext& context) {
+            if (!context.artifact.subtype.has_value() || context.artifact.subtype->empty()) {
+                return sol::make_object(lua, sol::lua_nil);
+            }
+            return sol::make_object(lua, context.artifact.subtype.value());
+        }),
+        "group",
+        sol::readonly_property([&lua](const PluginCallContext& context) {
+            if (context.artifact.group.empty()) {
+                return sol::make_object(lua, sol::lua_nil);
+            }
+            return sol::make_object(lua, context.artifact.group);
+        }),
+        "plugin",
         sol::readonly_property([&lua](const PluginCallContext& context) {
             sol::table plugin = lua.create_table();
             plugin["id"] = context.pluginId;
@@ -494,6 +548,34 @@ void LuaBridgeBindings::registerContextTypes() {
                     return binding->host->createTempDirectory(binding->pluginId);
                 }
                 return std::string {};
+            });
+            fs.set_function("exists", [](const std::string& path) {
+                if (path.empty()) {
+                    return false;
+                }
+                std::error_code error;
+                return std::filesystem::exists(path, error) && !error;
+            });
+            fs.set_function("list_dir", [&lua](const std::string& path) {
+                sol::table entries = lua.create_table();
+                if (path.empty()) {
+                    return entries;
+                }
+                std::error_code error;
+                if (!std::filesystem::is_directory(path, error) || error) {
+                    return entries;
+                }
+                std::vector<std::string> names;
+                std::filesystem::directory_iterator iterator(path, error);
+                const std::filesystem::directory_iterator end;
+                for (; !error && iterator != end; iterator.increment(error)) {
+                    names.push_back(iterator->path().filename().string());
+                }
+                std::sort(names.begin(), names.end());
+                for (std::size_t index = 0; index < names.size(); ++index) {
+                    entries[static_cast<int>(index + 1)] = names[index];
+                }
+                return entries;
             });
             return fs;
         }),

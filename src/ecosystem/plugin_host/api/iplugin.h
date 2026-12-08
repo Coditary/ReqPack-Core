@@ -82,6 +82,7 @@ struct PluginCallContext {
     std::vector<RepositoryEntry> repositories {};
     std::shared_ptr<const HostInfoSnapshot> hostInfo {};
     PluginRuntimeActions runtimeActions {};
+    ArtifactContext artifact {};
 
     ExecResult execute(const std::string& command) const {
         return host != nullptr ? host->execute(pluginId, command) : ExecResult {};
@@ -222,6 +223,13 @@ class IPlugin {
     }
     virtual std::vector<std::string> takeRecentArtifacts() {
         return {};
+    }
+    virtual PluginCapabilities capabilities() const {
+        return {};
+    }
+    virtual std::optional<std::string> resolveArtifactScope(const std::string& directory) const {
+        (void)directory;
+        return std::nullopt;
     }
 
     virtual bool install(const PluginCallContext& context, const std::vector<Package>& packages) = 0;

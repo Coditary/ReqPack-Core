@@ -32,6 +32,7 @@ class RqpPlugin final : public IPlugin {
     std::vector<Package> getRequirements() override;
     std::vector<std::string> getCategories() override;
     std::vector<std::string> getFileExtensions() const override;
+    PluginCapabilities capabilities() const override;
     std::vector<Package> getMissingPackages(const std::vector<Package>& packages) override;
 
     bool install(const PluginCallContext& context, const std::vector<Package>& packages) override;

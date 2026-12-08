@@ -1,5 +1,6 @@
 #include "rqp_plugin_internal.h"
 
+#include "platform/common/artifact_context.h"
 #include "ecosystem/plugin_host/api/plugin_bundle.h"
 #include "ecosystem/registry/registry_database.h"
 #include "ecosystem/registry/registry_database_store.h"
@@ -371,8 +372,54 @@ std::vector<Package> RqpPlugin::getMissingPackages(const std::vector<Package>& p
     return missingPackages;
 }
 
+PluginCapabilities RqpPlugin::capabilities() const {
+    PluginCapabilities capabilities;
+    capabilities.present = true;
+    capabilities.defaultScope = "user";
+
+    ScopeCapability user;
+    user.types = {"app/cli", "plugin/pkg-mgr"};
+    user.defaultType = "app/cli";
+
+    ScopeCapability project;
+    project.types = {"lib", "devel", "app/cli", "asset"};
+    project.defaultType = "lib";
+    project.groups = {"runtime", "dev", "build", "optional"};
+    project.nativeManifests = {"reqpack.lua"};
+
+    ScopeCapability cache;
+    cache.types = {"any"};
+    cache.defaultType = "any";
+
+    capabilities.scopes = {{"user", std::move(user)}, {"project", std::move(project)}, {"cache", std::move(cache)}};
+    return capabilities;
+}
+
+namespace {
+
+void annotate_installed_artifact(PackageInfo& info, const RqpInstalledPackage& installed, const PluginCallContext& context) {
+    info.paths = artifact_paths_from_install_root(installed.stateDir);
+    info.hasPaths = true;
+    if (!context.artifact.legacy && !context.artifact.scope.empty()) {
+        info.scope = context.artifact.scope;
+    } else if (info.scope.empty()) {
+        info.scope = "user";
+    }
+
+    if (!context.artifact.legacy && !context.artifact.type.empty() && context.artifact.type != "any") {
+        info.artifactType = context.artifact.type;
+    } else if (!info.paths.include.empty()) {
+        info.artifactType = "devel";
+    } else if (!info.paths.lib.empty()) {
+        info.artifactType = "lib";
+    } else {
+        info.artifactType = "app/cli";
+    }
+}
+
+}  // namespace
+
 std::vector<PackageInfo> RqpPlugin::list(const PluginCallContext& context) {
-    (void)context;
     std::vector<PackageInfo> packages;
     std::set<std::string> emittedListKeys;
     std::set<std::string> emittedAliasNameVersions;
@@ -422,13 +469,15 @@ std::vector<PackageInfo> RqpPlugin::list(const PluginCallContext& context) {
         installed_plugin_info(BUILTIN_RQP_PLUGIN_ID, builtinRecord, builtinVersion, "builtin", this->getName()));
 
     for (const RqpInstalledPackage& installed : stateStore.listInstalled()) {
-        appendPackage(packageInfoFromInstalled(installed));
+        PackageInfo installedInfo = packageInfoFromInstalled(installed);
+        annotate_installed_artifact(installedInfo, installed, context);
+        appendPackage(installedInfo);
         for (const std::string& requestName : installed_request_names(installed)) {
             const std::string canonicalRequest = rqp_canonical_package_name(requestName);
             if (iequals(canonicalRequest, rqp_canonical_package_name(installed.metadata.name))) {
                 continue;
             }
-            PackageInfo aliasInfo = packageInfoFromInstalled(installed);
+            PackageInfo aliasInfo = installedInfo;
             aliasInfo.name = canonicalRequest;
             aliasInfo.packageType = "alias";
             if (aliasInfo.summary.empty()) {

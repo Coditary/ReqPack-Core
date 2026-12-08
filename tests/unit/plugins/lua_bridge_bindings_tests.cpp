@@ -527,3 +527,81 @@ function plugin.shutdown() return true end
     CHECK(manifestEnsured);
     CHECK(bridge.shutdown());
 }
+
+TEST_CASE("lua bridge context.fs exists and list_dir skip missing directories", "[unit][lua_bridge_bindings]") {
+    TempDir tempDir {"reqpack-lua-bridge-fs-list"};
+    const std::filesystem::path firstDir = tempDir.path() / "records-a";
+    const std::filesystem::path secondDir = tempDir.path() / "records-b";
+    const std::filesystem::path missingDir = tempDir.path() / "records-missing";
+    const std::filesystem::path filePath = tempDir.path() / "not-a-dir.txt";
+    std::filesystem::create_directories(firstDir);
+    std::filesystem::create_directories(secondDir);
+    write_file(firstDir / "alpha.tsv", "id\talpha\n");
+    write_file(secondDir / "beta.tsv", "id\tbeta\n");
+    write_file(secondDir / "gamma.txt", "skip\n");
+    write_file(filePath, "file\n");
+
+    ReqPackConfig config;
+    const std::filesystem::path scriptPath = write_plugin_bundle(tempDir.path() / "plugins" / "fsprobe", "fsprobe",
+                                                                 R"(
+plugin = {}
+function plugin.getName() return "fsprobe" end
+function plugin.getVersion() return "1.0.0" end
+function plugin.getRequirements() return {} end
+function plugin.getCategories() return { "test" } end
+function plugin.getMissingPackages(packages) return packages end
+function plugin.install(context, packages)
+  local first = packages[1].name
+  local second = packages[2].name
+  local missing = packages[3].name
+  local filePath = packages[4].name
+  if context.fs.exists(first) ~= true then return false end
+  if context.fs.exists(second) ~= true then return false end
+  if context.fs.exists(missing) ~= false then return false end
+  if context.fs.exists("") ~= false then return false end
+  if context.fs.exists(filePath) ~= true then return false end
+  local missingNames = context.fs.list_dir(missing)
+  if type(missingNames) ~= "table" or #missingNames ~= 0 then return false end
+  local fileNames = context.fs.list_dir(filePath)
+  if type(fileNames) ~= "table" or #fileNames ~= 0 then return false end
+  local firstNames = context.fs.list_dir(first)
+  if #firstNames ~= 1 or firstNames[1] ~= "alpha.tsv" then return false end
+  local secondNames = context.fs.list_dir(second)
+  if #secondNames ~= 2 then return false end
+  local seen = {}
+  for i = 1, #secondNames do
+    seen[secondNames[i]] = true
+  end
+  return seen["beta.tsv"] == true and seen["gamma.txt"] == true
+end
+function plugin.installLocal(context, path) return true end
+function plugin.remove(context, packages) return true end
+function plugin.update(context, packages) return true end
+function plugin.list(context) return {} end
+function plugin.search(context, prompt) return {} end
+function plugin.info(context, package) return { name = package, version = "1.0.0" } end
+function plugin.shutdown() return true end
+)");
+
+    LuaBridge bridge(scriptPath.string(), config);
+    REQUIRE(bridge.init());
+
+    PluginCallContext context {
+        .pluginId = bridge.getPluginId(),
+        .pluginDirectory = bridge.getPluginDirectory(),
+        .scriptPath = bridge.getScriptPath(),
+        .host = bridge.getRuntimeHost(),
+        .hostInfo = HostInfoService::currentSnapshot(),
+    };
+
+    Package first;
+    first.name = firstDir.string();
+    Package second;
+    second.name = secondDir.string();
+    Package missing;
+    missing.name = missingDir.string();
+    Package filePkg;
+    filePkg.name = filePath.string();
+    CHECK(bridge.install(context, {first, second, missing, filePkg}));
+    CHECK(bridge.shutdown());
+}

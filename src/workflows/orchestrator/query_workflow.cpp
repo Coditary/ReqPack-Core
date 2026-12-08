@@ -13,6 +13,7 @@
 #include "output/package_info_format.h"
 #include "output/package_table_format.h"
 #include "output/query_result_json.h"
+#include "platform/common/artifact_context.h"
 
 #include <rqp/security/json_util.h>
 
@@ -316,14 +317,30 @@ bool search_requests_are_interactive(const std::vector<Request>& requests) {
 
 } // namespace
 
+static int finish_artifact_resolution_failure(Executer* executor, bool jsonOutput) {
+    if (executor == nullptr || executor->artifactFailureExitCode() != 2) {
+        return 0;
+    }
+    if (jsonOutput) {
+        emit_artifact_resolution_failure(true, false, executor->artifactFailureMessage(), executor->artifactFailureHint());
+    }
+    return 2;
+}
+
 int QueryWorkflow::run(const OrchestratorServices& services, ActionType action,
                      const std::vector<Request>& requests) {
     Executer* executor = services.executor;
     const ReqPackConfig& config = *services.config;
     const bool jsonOutput = config.display.jsonOutput;
+    if (executor != nullptr) {
+        executor->clearArtifactFailure();
+    }
 
     if (action == ActionType::LIST) {
         const std::vector<PackageInfo> items = collect_list_items(requests, executor);
+        if (const int artifactExit = finish_artifact_resolution_failure(executor, jsonOutput); artifactExit != 0) {
+            return artifactExit;
+        }
         std::string failedSystem;
         if (explicit_request_plugin_failed(services.registry, requests, failedSystem)) {
             return finish_failed_plugin_query(jsonOutput, failedSystem);
@@ -338,6 +355,9 @@ int QueryWorkflow::run(const OrchestratorServices& services, ActionType action,
 
     if (action == ActionType::OUTDATED) {
         const std::vector<PackageInfo> items = collect_outdated_items(requests, executor);
+        if (const int artifactExit = finish_artifact_resolution_failure(executor, jsonOutput); artifactExit != 0) {
+            return artifactExit;
+        }
         std::string failedSystem;
         if (explicit_request_plugin_failed(services.registry, requests, failedSystem)) {
             return finish_failed_plugin_query(jsonOutput, failedSystem);
