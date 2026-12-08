@@ -10,11 +10,13 @@ ReqPack (`rqp`) links this library together with the CLI and output layers from 
 ## Layout
 
 ```
-src/main/cpp/core/       Domain implementation
-src/main/cpp/plugins/    LuaBridge + plugin runtime
-src/main/include/        Public headers (core/, plugins/)
-tests/unit/              Library unit tests
-tests/integration/       Library integration tests
+include/reqpack/         Public headers
+src/platform/            Config, host, download, archive, common
+src/engine/              Planner, resolution, scheduler/executor, security bridge
+src/ecosystem/           Registry, plugin host (LuaBridge, native rqp)
+src/workflows/           Orchestrator, remote, audit/SBOM reporting
+tests/unit/              Library unit tests (`core::unit::`)
+tests/integration/       Library integration tests (`core::integration::`)
 tests/fixtures/          Shared plugin/config fixtures
 ```
 
