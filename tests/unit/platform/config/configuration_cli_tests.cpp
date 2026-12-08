@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <map>
 #include <sstream>
 #include <string>
@@ -790,21 +791,41 @@ TEST_CASE("cli parses token vectors and defaults list and outdated to all system
         CHECK_FALSE(requests.front().usesLocalTarget);
     }
 
-    SECTION("list without system targets all known systems") {
+    SECTION("list without system targets builtin rqp") {
         const std::vector<Request> requests = cli.parse(std::vector<std::string> {"list"}, config);
-        REQUIRE_FALSE(requests.empty());
-        for (const Request& request : requests) {
-            CHECK(request.action == ActionType::LIST);
-            CHECK_FALSE(request.system.empty());
-        }
+        REQUIRE(requests.size() == 1);
+        CHECK(requests.front().action == ActionType::LIST);
+        CHECK(requests.front().system == "rqp");
+        CHECK(std::find(requests.front().flags.begin(), requests.front().flags.end(), "all") ==
+              requests.front().flags.end());
     }
 
-    SECTION("outdated without system targets all known systems") {
+    SECTION("list --all targets installed plugins") {
+        const std::vector<Request> requests = cli.parse(std::vector<std::string> {"list", "--all"}, config);
+        REQUIRE(requests.size() > 1);
+        std::vector<std::string> systems;
+        for (const Request& request : requests) {
+            CHECK(request.action == ActionType::LIST);
+            CHECK(std::find(request.flags.begin(), request.flags.end(), "all") == request.flags.end());
+            systems.push_back(request.system);
+        }
+        CHECK(std::find(systems.begin(), systems.end(), "rqp") != systems.end());
+        CHECK(std::find(systems.begin(), systems.end(), "dnf") != systems.end());
+    }
+
+    SECTION("outdated without system targets builtin rqp") {
         const std::vector<Request> requests = cli.parse(std::vector<std::string> {"outdated"}, config);
-        REQUIRE_FALSE(requests.empty());
+        REQUIRE(requests.size() == 1);
+        CHECK(requests.front().action == ActionType::OUTDATED);
+        CHECK(requests.front().system == "rqp");
+    }
+
+    SECTION("outdated --all targets installed plugins") {
+        const std::vector<Request> requests = cli.parse(std::vector<std::string> {"outdated", "-a"}, config);
+        REQUIRE(requests.size() > 1);
         for (const Request& request : requests) {
             CHECK(request.action == ActionType::OUTDATED);
-            CHECK_FALSE(request.system.empty());
+            CHECK(std::find(request.flags.begin(), request.flags.end(), "all") == request.flags.end());
         }
     }
 
@@ -999,6 +1020,41 @@ TEST_CASE("cli parses token vectors and defaults list and outdated to all system
         CHECK(requests.front().flags == std::vector<std::string> {"wide", "no-wrap"});
     }
 
+    SECTION("list preserves table layout and group flags") {
+        const std::vector<Request> requests =
+            cli.parse(std::vector<std::string> {"list", "rqp", "--wide", "--no-wrap", "--group"}, config);
+        REQUIRE_FALSE(cli.parseFailed());
+        REQUIRE(requests.size() == 1);
+        CHECK(std::find(requests.front().flags.begin(), requests.front().flags.end(), "wide") !=
+              requests.front().flags.end());
+        CHECK(std::find(requests.front().flags.begin(), requests.front().flags.end(), "no-wrap") !=
+              requests.front().flags.end());
+        CHECK(std::find(requests.front().flags.begin(), requests.front().flags.end(), "group") !=
+              requests.front().flags.end());
+    }
+
+    SECTION("search preserves table layout flags") {
+        const std::vector<Request> requests =
+            cli.parse(std::vector<std::string> {"search", "dnf", "curl", "--wide", "--no-wrap"}, config);
+        REQUIRE_FALSE(cli.parseFailed());
+        REQUIRE(requests.size() == 1);
+        CHECK(std::find(requests.front().flags.begin(), requests.front().flags.end(), "wide") !=
+              requests.front().flags.end());
+        CHECK(std::find(requests.front().flags.begin(), requests.front().flags.end(), "no-wrap") !=
+              requests.front().flags.end());
+    }
+
+    SECTION("outdated preserves table layout flags") {
+        const std::vector<Request> requests =
+            cli.parse(std::vector<std::string> {"outdated", "dnf", "--wide", "--no-wrap"}, config);
+        REQUIRE_FALSE(cli.parseFailed());
+        REQUIRE(requests.size() == 1);
+        CHECK(std::find(requests.front().flags.begin(), requests.front().flags.end(), "wide") !=
+              requests.front().flags.end());
+        CHECK(std::find(requests.front().flags.begin(), requests.front().flags.end(), "no-wrap") !=
+              requests.front().flags.end());
+    }
+
     SECTION("sbom skips missing packages via config flag without forwarding it to plugins") {
         const std::vector<Request> requests =
             cli.parse(std::vector<std::string> {"sbom", "dnf", "curl", "--sbom-skip-missing-packages"}, config);
@@ -1175,6 +1231,45 @@ TEST_CASE("cli recognizes remote command and prints dedicated help", "[unit][cli
         CHECK(capture.str().find("$XDG_CONFIG_HOME/reqpack/remote.lua") != std::string::npos);
         CHECK(capture.str().find("~/.config/reqpack/remote.lua") != std::string::npos);
     }
+}
+
+TEST_CASE("cli help-all documents advanced config flags", "[unit][cli][help]") {
+    Cli cli;
+    std::ostringstream capture;
+    std::streambuf* previous = std::cout.rdbuf(capture.rdbuf());
+
+    char arg0[] = "rqp";
+    char arg1[] = "--help-all";
+    char* argv[] = {arg0, arg1};
+
+    const bool handled = cli.handleHelp(2, argv);
+    std::cout.rdbuf(previous);
+
+    REQUIRE(handled);
+    const std::string help = capture.str();
+    CHECK(help.find("--osv-db") != std::string::npos);
+    CHECK(help.find("--plugin-dir") != std::string::npos);
+    CHECK(help.find("--sbom-no-pretty") != std::string::npos);
+    CHECK(help.find("--report-format") != std::string::npos);
+    CHECK(help.find("--no-transaction-db") != std::string::npos);
+}
+
+TEST_CASE("cli list help documents layout flags", "[unit][cli][help]") {
+    Cli cli;
+    std::ostringstream capture;
+    std::streambuf* previous = std::cout.rdbuf(capture.rdbuf());
+
+    char arg0[] = "rqp";
+    char arg1[] = "list";
+    char arg2[] = "--help";
+    char* argv[] = {arg0, arg1, arg2};
+
+    const bool handled = cli.handleHelp(3, argv);
+    std::cout.rdbuf(previous);
+
+    REQUIRE(handled);
+    CHECK(capture.str().find("--wide") != std::string::npos);
+    CHECK(capture.str().find("--group") != std::string::npos);
 }
 
 TEST_CASE("cli general help documents logging flags", "[unit][cli][help]") {
@@ -1421,7 +1516,16 @@ TEST_CASE("list without system skips catalog-only registry plugins", "[unit][cli
     for (const Request& request : requests) {
         systems.push_back(request.system);
     }
-    CHECK(std::find(systems.begin(), systems.end(), "rqp") != systems.end());
-    CHECK(std::find(systems.begin(), systems.end(), "dnf") != systems.end());
+    CHECK(requests.size() == 1);
+    CHECK(requests.front().system == "rqp");
     CHECK(std::find(systems.begin(), systems.end(), "huggingface") == systems.end());
+
+    const std::vector<Request> allRequests = cli.parse(std::vector<std::string> {"list", "--all"}, config);
+    std::vector<std::string> allSystems;
+    for (const Request& request : allRequests) {
+        allSystems.push_back(request.system);
+    }
+    CHECK(std::find(allSystems.begin(), allSystems.end(), "rqp") != allSystems.end());
+    CHECK(std::find(allSystems.begin(), allSystems.end(), "dnf") != allSystems.end());
+    CHECK(std::find(allSystems.begin(), allSystems.end(), "huggingface") == allSystems.end());
 }

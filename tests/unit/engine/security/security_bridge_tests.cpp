@@ -54,6 +54,10 @@ TEST_CASE("security bridge maps reqpack config into security settings", "[unit][
     config.downloader.userAgent = "test-agent";
     config.interaction.interactive = false;
     config.reports.enabled = true;
+    config.reports.format = ReportFormat::CYCLONEDX;
+    config.reports.outputPath = "/tmp/reqpack-report.json";
+    config.reports.includeValidationFindings = false;
+    config.reports.includeDependencyGraph = false;
 
     const SecuritySettings settings = security_settings_from(config);
 
@@ -65,6 +69,10 @@ TEST_CASE("security bridge maps reqpack config into security settings", "[unit][
     CHECK(settings.network.userAgent == "test-agent");
     CHECK(settings.interaction.interactive == false);
     CHECK(settings.reports.enabled);
+    CHECK(settings.reports.format == "cyclonedx");
+    CHECK(settings.reports.outputPath == "/tmp/reqpack-report.json");
+    CHECK_FALSE(settings.reports.includeValidationFindings);
+    CHECK_FALSE(settings.reports.includeDependencyGraph);
     CHECK(static_cast<bool>(settings.archive.extractToTemp));
 }
 

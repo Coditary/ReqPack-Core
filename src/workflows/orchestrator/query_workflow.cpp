@@ -149,6 +149,14 @@ CommandOutput package_table_output(ActionType action, const std::vector<Request>
     if (items.empty()) {
         output.blocks.push_back(make_command_message_block("No results"));
     }
+    for (const Request& request : requests) {
+        if (orchestrator_compliance_prep::request_has_flag(request, "wide")) {
+            output.packageTable.wide = true;
+        }
+        if (orchestrator_compliance_prep::request_has_flag(request, "no-wrap")) {
+            output.packageTable.noWrap = true;
+        }
+    }
     output.success = true;
     output.succeeded = static_cast<int>(items.size());
     return output;

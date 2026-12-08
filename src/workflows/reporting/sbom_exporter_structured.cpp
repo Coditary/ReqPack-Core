@@ -66,44 +66,51 @@ std::string SbomExporter::renderJson(const Graph& graph, const bool cyclonedx) c
         return rqp_emit_cyclonedx_inventory_json(graph, this->metadataProvider, this->config.sbom.includeDependencyEdges);
     }
 
+    const bool pretty = this->config.sbom.prettyPrint;
+    const std::string nl = pretty ? "\n" : "";
+    const std::string space = pretty ? " " : "";
+    auto indent = [&](const int depth) { return pretty ? std::string(static_cast<std::size_t>(depth * 2), ' ') : std::string{}; };
+
     std::ostringstream stream;
-    stream << "{\n";
-    stream << "  \"packages\": [\n";
+    stream << '{' << nl;
+    stream << indent(1) << "\"packages\":" << space << '[' << nl;
     const std::vector<Graph::vertex_descriptor> vertices = sbom_exporter_internal::ordered_vertices(graph);
     for (std::size_t index = 0; index < vertices.size(); ++index) {
         const Package& package = graph[vertices[index]];
-        stream << "    {\n";
-        stream << "      \"system\": \"" << rqp_json_escape(package.system) << "\",\n";
-        stream << "      \"name\": \"" << rqp_json_escape(sbom_exporter_internal::package_display_name(package))
-               << "\",\n";
-        stream << "      \"displayName\": \"" << rqp_json_escape(sbom_exporter_internal::package_display_name(package))
-               << "\",\n";
-        stream << "      \"version\": \"" << rqp_json_escape(package.version) << "\",\n";
-        stream << "      \"sourcePath\": \"" << rqp_json_escape(package.sourcePath) << "\",\n";
-        stream << "      \"localTarget\": " << (package.localTarget ? "true" : "false") << "\n";
-        stream << "    }";
+        stream << indent(2) << '{' << nl;
+        stream << indent(3) << "\"system\":" << space << '"' << rqp_json_escape(package.system) << "\"," << nl;
+        stream << indent(3) << "\"name\":" << space << '"'
+               << rqp_json_escape(sbom_exporter_internal::package_display_name(package)) << "\"," << nl;
+        stream << indent(3) << "\"displayName\":" << space << '"'
+               << rqp_json_escape(sbom_exporter_internal::package_display_name(package)) << "\"," << nl;
+        stream << indent(3) << "\"version\":" << space << '"' << rqp_json_escape(package.version) << "\"," << nl;
+        stream << indent(3) << "\"sourcePath\":" << space << '"' << rqp_json_escape(package.sourcePath) << "\","
+               << nl;
+        stream << indent(3) << "\"localTarget\":" << space << (package.localTarget ? "true" : "false") << nl;
+        stream << indent(2) << '}';
         if (index + 1 < vertices.size()) {
             stream << ',';
         }
-        stream << '\n';
+        stream << nl;
     }
-    stream << "  ]";
+    stream << indent(1) << ']';
     if (this->config.sbom.includeDependencyEdges) {
-        stream << ",\n  \"dependencies\": [\n";
+        stream << ',' << nl << indent(1) << "\"dependencies\":" << space << '[' << nl;
         bool firstEdge = true;
         auto [edgeIt, edgeEnd] = boost::edges(graph);
         for (; edgeIt != edgeEnd; ++edgeIt) {
             if (!firstEdge) {
-                stream << ",\n";
+                stream << ',' << nl;
             }
             firstEdge = false;
             const Package& from = graph[boost::source(*edgeIt, graph)];
             const Package& to = graph[boost::target(*edgeIt, graph)];
-            stream << "    {\"from\": \"" << rqp_json_escape(sbom_exporter_internal::sbom_component_ref(from))
-                   << "\", \"to\": \"" << rqp_json_escape(sbom_exporter_internal::sbom_component_ref(to)) << "\"}";
+            stream << indent(2) << "{\"from\":" << space << '"'
+                   << rqp_json_escape(sbom_exporter_internal::sbom_component_ref(from)) << "\"," << space << "\"to\":"
+                   << space << '"' << rqp_json_escape(sbom_exporter_internal::sbom_component_ref(to)) << "\"}";
         }
-        stream << "\n  ]";
+        stream << nl << indent(1) << ']';
     }
-    stream << "\n}";
+    stream << nl << '}';
     return stream.str();
 }

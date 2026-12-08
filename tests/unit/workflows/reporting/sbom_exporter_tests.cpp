@@ -194,6 +194,33 @@ TEST_CASE("sbom exporter renders raw json output", "[unit][sbom][export]") {
     CHECK(rendered.find("\"name\": \"react\"") != std::string::npos);
 }
 
+TEST_CASE("sbom exporter omits pretty whitespace when prettyPrint is disabled", "[unit][sbom][export]") {
+    ReqPackConfig config = default_reqpack_config();
+    config.sbom.prettyPrint = false;
+    SbomExporter exporter(nullptr, config);
+    Request request;
+    request.action = ActionType::SBOM;
+    request.outputFormat = "json";
+
+    const std::string rendered = exporter.renderGraph(make_graph(), request);
+    CHECK(rendered.find("\"packages\":[") != std::string::npos);
+    CHECK(rendered.find("\"name\":\"react\"") != std::string::npos);
+    CHECK(rendered.find('\n') == std::string::npos);
+}
+
+TEST_CASE("sbom exporter omits dependency edges when disabled", "[unit][sbom][export]") {
+    ReqPackConfig config = default_reqpack_config();
+    config.sbom.includeDependencyEdges = false;
+    SbomExporter exporter(nullptr, config);
+    Request request;
+    request.action = ActionType::SBOM;
+    request.outputFormat = "json";
+
+    const std::string rendered = exporter.renderGraph(make_graph(), request);
+    CHECK(rendered.find("\"packages\"") != std::string::npos);
+    CHECK(rendered.find("\"dependencies\"") == std::string::npos);
+}
+
 TEST_CASE("sbom exporter defaults file output to cyclonedx json", "[unit][sbom][export]") {
     TempDir tempDir {"reqpack-sbom-export"};
     SbomExporter exporter;

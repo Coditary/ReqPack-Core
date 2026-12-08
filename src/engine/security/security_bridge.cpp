@@ -14,6 +14,10 @@ SecuritySettings security_settings_from(const ReqPackConfig& config) {
     settings.network.userAgent = config.downloader.userAgent;
     settings.interaction.interactive = config.interaction.interactive;
     settings.reports.enabled = config.reports.enabled;
+    settings.reports.format = to_string(config.reports.format);
+    settings.reports.outputPath = config.reports.outputPath;
+    settings.reports.includeValidationFindings = config.reports.includeValidationFindings;
+    settings.reports.includeDependencyGraph = config.reports.includeDependencyGraph;
     settings.archive.extractToTemp = [](const std::filesystem::path& path) {
         const ArchiveResolution resolution = extract_archive_to_temp_directory(path);
         return SecurityArchiveResolution {resolution.installPath, resolution.cleanupPaths};

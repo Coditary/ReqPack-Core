@@ -35,10 +35,13 @@ std::string SbomExporter::resolveOutputPath(const Request& request) const {
 }
 
 CommandOutput SbomExporter::buildTableCommandOutput(const Graph& graph, const Request& request) const {
-    (void)request;
     CommandOutput output;
     output.mode = DisplayMode::SBOM;
     output.sessionItems = {"sbom"};
+    output.packageTable.wide =
+        std::find(request.flags.begin(), request.flags.end(), "wide") != request.flags.end();
+    output.packageTable.noWrap =
+        std::find(request.flags.begin(), request.flags.end(), "no-wrap") != request.flags.end();
 
     const std::vector<Graph::vertex_descriptor> vertices = sbom_exporter_internal::ordered_vertices(graph);
     std::vector<std::vector<std::string>> rows;
