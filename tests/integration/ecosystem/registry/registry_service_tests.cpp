@@ -2,10 +2,12 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <system_error>
 
 #include <catch2/catch.hpp>
 
+#include "test_helpers.h"
 #include "ecosystem/registry/registry.h"
 #include "ecosystem/registry/registry_database_store.h"
 
@@ -608,7 +610,7 @@ TEST_CASE("registry git json delta sync updates and deletes touched files only",
     commit_all_git_repository(remoteRegistry, "delta");
 
     RegistryDatabase reopened(config);
-    REQUIRE(reopened.ensureReady());
+    REQUIRE(reopened.refreshMainRegistry(nullptr, true));
     REQUIRE(reopened.getRecord("dnf").has_value());
     CHECK(reopened.getRecord("dnf")->description == "dnf v2");
     CHECK(reopened.getRecord("dnf")->privilegeLevel == "sudo");
@@ -658,4 +660,55 @@ TEST_CASE("registry git json delta keeps previous state on invalid changed file"
     REQUIRE(reopened.getRecord("yum").has_value());
     REQUIRE(reopened.getMetaValue("lastCommit").has_value());
     CHECK(reopened.getMetaValue("lastCommit").value() == firstCommit);
+}
+
+TEST_CASE("registry bootstrap skips git pull when periodic refresh interval has not elapsed",
+          "[integration][registry][service][refresh]") {
+    TempDir tempDir {"reqpack-registry-skip-fresh-git-pull"};
+    ScopedEnvVar dataHome {"XDG_DATA_HOME", (tempDir.path() / "xdg-data").string()};
+
+    ReqPackConfig config = make_registry_test_config(tempDir.path());
+    const std::filesystem::path remoteRegistry = tempDir.path() / "remote-registry";
+    init_git_repository(remoteRegistry);
+    write_file(remoteRegistry / "registry" / "d" / "dnf.json", R"({
+  "schemaVersion": 1,
+  "name": "dnf",
+  "source": "git+https://example.test/dnf.git?ref=v1",
+  "description": "dnf ok",
+  "role": "package-manager",
+  "privilegeLevel": "none"
+})");
+    commit_all_git_repository(remoteRegistry, "initial");
+
+    config.registry.remoteUrl = std::string {"git+"} + remoteRegistry.string();
+    config.registry.remoteBranch = "main";
+    config.registry.remotePluginsPath = "registry";
+    config.registry.refreshMode = OsvRefreshMode::PERIODIC;
+    config.registry.refreshIntervalSeconds = 3600;
+
+    RegistryDatabase database(config);
+    REQUIRE(database.ensureReady());
+    REQUIRE(database.getRecord("dnf").has_value());
+
+    const std::filesystem::path gitLog = tempDir.path() / "git-invocations.log";
+    const std::filesystem::path binDir = tempDir.path() / "bin";
+    write_file(binDir / "git",
+               "#!/bin/sh\n"
+               "printf '%s\\n' \"$*\" >> \"" +
+                   gitLog.string() +
+                   "\"\n"
+                   "exec /usr/bin/git \"$@\"\n");
+    std::filesystem::permissions(binDir / "git", std::filesystem::perms::owner_exec,
+                                 std::filesystem::perm_options::add);
+    const std::string previousPath = std::getenv("PATH") != nullptr ? std::getenv("PATH") : "";
+    ScopedEnvVar path {"PATH", binDir.string() + ":" + previousPath};
+
+    RegistryDatabase reopened(config);
+    REQUIRE(reopened.ensureReady());
+    REQUIRE(reopened.getRecord("dnf").has_value());
+
+    std::ifstream logStream(gitLog);
+    const std::string logContents((std::istreambuf_iterator<char>(logStream)), std::istreambuf_iterator<char>());
+    CHECK(logContents.find(" fetch ") == std::string::npos);
+    CHECK(logContents.find(" pull ") == std::string::npos);
 }

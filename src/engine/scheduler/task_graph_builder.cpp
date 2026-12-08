@@ -69,7 +69,10 @@ std::vector<Executer::TaskGroup> TaskGraphBuilder::createFromGraph(const Graph& 
 
     for (const Graph::vertex_descriptor vertex : this->orderedVertices(graph)) {
         const Package& package = graph[vertex];
-        if (groups.empty() || groups.back().action != package.action || groups.back().system != package.system) {
+        const bool startsNewGroup = groups.empty() || groups.back().action != package.action ||
+                                    groups.back().system != package.system || package.localTarget ||
+                                    groups.back().usesLocalTarget;
+        if (startsNewGroup) {
             groups.push_back(Executer::TaskGroup {.action = package.action,
                                                   .system = package.system,
                                                   .flags = package.flags});

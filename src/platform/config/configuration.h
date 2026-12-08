@@ -3,7 +3,9 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -372,6 +374,21 @@ RegistrySourceMap collect_explicit_registry_sources(const ReqPackConfig& config)
 RegistrySourceMap collect_registry_sources(const ReqPackConfig& config);
 std::vector<RepositoryEntry> repositories_for_ecosystem(const ReqPackConfig& config, const std::string& ecosystem);
 std::optional<ProxyConfig> proxy_config_for_system(const ReqPackConfig& config, const std::string& system);
+
+class ConfigLoadError : public std::runtime_error {
+  public:
+    ConfigLoadError(std::string path, std::string detail)
+        : std::runtime_error(detail.find(path) == std::string::npos ? path + ": " + detail : detail),
+          path_(std::move(path)),
+          detail_(std::move(detail)) {}
+
+    const std::string& path() const noexcept { return path_; }
+    const std::string& detail() const noexcept { return detail_; }
+
+  private:
+    std::string path_;
+    std::string detail_;
+};
 
 ReqPackConfig load_config_from_lua(const std::filesystem::path& configPath,
                                    const ReqPackConfig& fallback = default_reqpack_config());

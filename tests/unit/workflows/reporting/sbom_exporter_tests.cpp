@@ -138,10 +138,10 @@ TEST_CASE("sbom exporter renders default table output", "[unit][sbom][export]") 
                       graph);
 
     const std::string rendered = exporter.renderGraph(graph, request);
-    CHECK(rendered.find("System") != std::string::npos);
-    CHECK(rendered.find("Name") != std::string::npos);
-    CHECK(rendered.find("Version") != std::string::npos);
-    CHECK(rendered.find("Source") != std::string::npos);
+    CHECK(rendered.find("SYSTEM") != std::string::npos);
+    CHECK(rendered.find("NAME") != std::string::npos);
+    CHECK(rendered.find("VERSION") != std::string::npos);
+    CHECK(rendered.find("SOURCE") != std::string::npos);
     CHECK(rendered.find("maven") != std::string::npos);
     CHECK(rendered.find("log4j-core") != std::string::npos);
     CHECK(rendered.find("2.13.1") != std::string::npos);
@@ -155,7 +155,7 @@ TEST_CASE("sbom exporter table uses shared command output layout", "[unit][sbom]
     request.action = ActionType::SBOM;
 
     const std::string rendered = exporter.renderGraph(make_graph(), request);
-    CHECK(rendered.find("System") != std::string::npos);
+    CHECK(rendered.find("SYSTEM") != std::string::npos);
     CHECK(rendered.find("npm") != std::string::npos);
     CHECK(rendered.find("react") != std::string::npos);
 }

@@ -59,7 +59,7 @@ class RegistryDatabase {
 
   private:
     bool initStorage() const;
-    bool bootstrap_registry() const;
+    bool bootstrap_registry(bool forceRefresh = false) const;
     bool should_refresh_registry() const;
     bool sync_main_registry(bool* changed = nullptr, bool forceRefresh = false) const;
     bool sync_records(const std::vector<RegistryRecord>& records, bool fetchPayloads, bool replaceMissing,

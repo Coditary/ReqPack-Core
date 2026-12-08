@@ -180,7 +180,7 @@ PackageInfo RqpPlugin::packageInfoMultipleInstalled(const std::string& name,
 PackageInfo RqpPlugin::packageInfoFromInstalled(const RqpInstalledPackage& installed) {
     return PackageInfo {
         .system = "rqp",
-        .name = installed.metadata.name,
+        .name = rqp_canonical_package_name(installed.metadata.name),
         .packageId = installed.identity,
         .version = installedVersionString(installed.metadata),
         .status = "installed",

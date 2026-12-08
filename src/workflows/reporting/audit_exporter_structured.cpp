@@ -34,10 +34,23 @@ std::string package_component_ref(const Package& package) {
 }
 
 std::string package_display_name(const Package& package) {
+    std::string name = package.name;
     if (package.localTarget && !package.sourcePath.empty()) {
-        return std::filesystem::path(package.sourcePath).filename().string();
+        name = std::filesystem::path(package.sourcePath).filename().string();
     }
-    return package.name;
+    const auto slash = name.find_last_of("/\\");
+    if (slash != std::string::npos && slash + 1 < name.size()) {
+        name = name.substr(slash + 1);
+    }
+    const std::string lower = audit_exporter_internal::to_lower_copy(name);
+    if (lower.size() > 4 && lower.compare(lower.size() - 4, 4, ".rqp") == 0) {
+        name.erase(name.size() - 4);
+        const auto dash = name.find('-');
+        if (dash != std::string::npos && dash > 0) {
+            name = name.substr(0, dash);
+        }
+    }
+    return name;
 }
 
 } // namespace audit_exporter_internal

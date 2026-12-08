@@ -176,15 +176,16 @@ bool consume_cli_config_flag(const std::vector<std::string>& arguments, std::siz
         return true;
     };
 
+    auto set_error = [&](const std::string& message) { overrides.errorMessage = message; };
+
     auto require_value = [&](std::string& value) -> bool {
         if (index + 1 >= arguments.size()) {
+            set_error("missing value for flag '" + argument + "'");
             return false;
         }
         value = arguments[++index];
         return true;
     };
-
-    auto set_error = [&](const std::string& message) { overrides.errorMessage = message; };
 
     std::string value;
     if (starts_with("-D")) {
@@ -205,8 +206,17 @@ bool consume_cli_config_flag(const std::vector<std::string>& arguments, std::siz
         return true;
     }
     if (argument == "--log-level") {
-        if (require_value(value))
-            overrides.logLevel = log_level_from_string(value);
+        if (!require_value(value)) {
+            return true;
+        }
+        const std::optional<LogLevel> level = log_level_from_string(value);
+        if (!level.has_value()) {
+            set_error("invalid value for flag '--log-level': " + std::string(value) +
+                      " (expected trace, debug, info, warn, error, or critical)");
+            return true;
+        }
+        overrides.logLevel = level;
+        overrides.consoleOutput = true;
         return true;
     }
     if (argument == "--log-console") {
@@ -316,15 +326,19 @@ bool consume_cli_config_flag(const std::vector<std::string>& arguments, std::siz
         return true;
     }
     if (argument == "--on-unsafe") {
-        if (require_value(value)) {
-            if (value == "prompt") {
-                overrides.onUnsafe = UnsafeAction::PROMPT;
-                overrides.promptOnUnsafe = true;
-            } else if (value == "abort") {
-                overrides.onUnsafe = UnsafeAction::ABORT;
-            } else if (value == "ignore") {
-                overrides.onUnsafe = UnsafeAction::CONTINUE;
-            }
+        if (!require_value(value)) {
+            return false;
+        }
+        if (value == "prompt") {
+            overrides.onUnsafe = UnsafeAction::PROMPT;
+            overrides.promptOnUnsafe = true;
+        } else if (value == "abort") {
+            overrides.onUnsafe = UnsafeAction::ABORT;
+        } else if (value == "ignore") {
+            overrides.onUnsafe = UnsafeAction::CONTINUE;
+        } else {
+            set_error("invalid value for --on-unsafe: " + value + " (expected prompt, abort, or ignore)");
+            return false;
         }
         return true;
     }
@@ -334,11 +348,14 @@ bool consume_cli_config_flag(const std::vector<std::string>& arguments, std::siz
         return true;
     }
     if (argument == "--score-threshold") {
-        if (require_value(value)) {
-            try {
-                overrides.scoreThreshold = std::stod(value);
-            } catch (...) {
-            }
+        if (!require_value(value)) {
+            return false;
+        }
+        try {
+            overrides.scoreThreshold = std::stod(value);
+        } catch (...) {
+            set_error("invalid value for --score-threshold: " + value);
+            return false;
         }
         return true;
     }
@@ -358,11 +375,14 @@ bool consume_cli_config_flag(const std::vector<std::string>& arguments, std::siz
         return true;
     }
     if (argument == "--osv-refresh-interval") {
-        if (require_value(value)) {
-            try {
-                overrides.osvRefreshIntervalSeconds = std::stol(value);
-            } catch (...) {
-            }
+        if (!require_value(value)) {
+            return false;
+        }
+        try {
+            overrides.osvRefreshIntervalSeconds = std::stol(value);
+        } catch (...) {
+            set_error("invalid value for --osv-refresh-interval: " + value);
+            return false;
         }
         return true;
     }
@@ -390,14 +410,18 @@ bool consume_cli_config_flag(const std::vector<std::string>& arguments, std::siz
         return true;
     }
     if (argument == "--on-unresolved") {
-        if (require_value(value)) {
-            if (value == "prompt") {
-                overrides.onUnresolvedVersion = UnsafeAction::PROMPT;
-            } else if (value == "abort") {
-                overrides.onUnresolvedVersion = UnsafeAction::ABORT;
-            } else if (value == "ignore") {
-                overrides.onUnresolvedVersion = UnsafeAction::CONTINUE;
-            }
+        if (!require_value(value)) {
+            return false;
+        }
+        if (value == "prompt") {
+            overrides.onUnresolvedVersion = UnsafeAction::PROMPT;
+        } else if (value == "abort") {
+            overrides.onUnresolvedVersion = UnsafeAction::ABORT;
+        } else if (value == "ignore") {
+            overrides.onUnresolvedVersion = UnsafeAction::CONTINUE;
+        } else {
+            set_error("invalid value for --on-unresolved: " + value + " (expected prompt, abort, or ignore)");
+            return false;
         }
         return true;
     }

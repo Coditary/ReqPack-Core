@@ -293,18 +293,45 @@ std::vector<std::string> installed_request_names(const RqpInstalledPackage& inst
         names.push_back(candidate);
     };
 
-    appendUnique(installed.metadata.name);
-    appendUnique(installed.source.requestName);
-    const std::size_t versionSeparator = installed.source.path.rfind('@');
-    if (versionSeparator != std::string::npos && versionSeparator > 0) {
-        appendUnique(installed.source.path.substr(0, versionSeparator));
-    } else {
-        appendUnique(installed.source.path);
+    appendUnique(rqp_canonical_package_name(installed.metadata.name));
+    if (!rqp_is_artifact_path_name(installed.source.requestName)) {
+        appendUnique(rqp_canonical_package_name(installed.source.requestName));
     }
     return names;
 }
 
 } // namespace
+
+std::string rqp_canonical_package_name(std::string rawName) {
+    const std::size_t slash = rawName.find_last_of("/\\");
+    if (slash != std::string::npos && slash + 1 < rawName.size()) {
+        rawName = rawName.substr(slash + 1);
+    }
+    std::string lower = rawName;
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                   [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+    if (lower.size() > 4 && lower.compare(lower.size() - 4, 4, ".rqp") == 0) {
+        rawName.erase(rawName.size() - 4);
+        static const std::regex pattern(
+            R"(^(.+?)-\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?-(?:linux|darwin|windows|win32|macos)-[\w.-]+$)",
+            std::regex::icase);
+        std::smatch match;
+        if (std::regex_match(rawName, match, pattern) && match.size() > 1) {
+            return match[1].str();
+        }
+    }
+    return rawName;
+}
+
+bool rqp_is_artifact_path_name(const std::string& name) {
+    if (name.find('/') != std::string::npos || name.find('\\') != std::string::npos) {
+        return true;
+    }
+    std::string lower = name;
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                   [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+    return lower.size() > 4 && lower.compare(lower.size() - 4, 4, ".rqp") == 0;
+}
 
 std::vector<Package> RqpPlugin::getMissingPackages(const std::vector<Package>& packages) {
     std::vector<Package> missingPackages;
@@ -315,8 +342,24 @@ std::vector<Package> RqpPlugin::getMissingPackages(const std::vector<Package>& p
             !stateStore.findInstalledAmong(installedPackages, package.name, package.version).empty();
         const ActionType action =
             package.action == ActionType::UNKNOWN ? ActionType::INSTALL : package.action;
-        if (action == ActionType::REMOVE || action == ActionType::UPDATE) {
+        if (action == ActionType::REMOVE) {
             if (installed) {
+                missingPackages.push_back(package);
+            }
+            continue;
+        }
+        if (action == ActionType::UPDATE) {
+            if (!installed) {
+                continue;
+            }
+            bool hasNewer = false;
+            for (const PackageInfo& outdated : this->outdated({})) {
+                if (to_lower_copy(outdated.name) == to_lower_copy(package.name)) {
+                    hasNewer = true;
+                    break;
+                }
+            }
+            if (hasNewer) {
                 missingPackages.push_back(package);
             }
             continue;
@@ -381,11 +424,12 @@ std::vector<PackageInfo> RqpPlugin::list(const PluginCallContext& context) {
     for (const RqpInstalledPackage& installed : stateStore.listInstalled()) {
         appendPackage(packageInfoFromInstalled(installed));
         for (const std::string& requestName : installed_request_names(installed)) {
-            if (iequals(requestName, installed.metadata.name)) {
+            const std::string canonicalRequest = rqp_canonical_package_name(requestName);
+            if (iequals(canonicalRequest, rqp_canonical_package_name(installed.metadata.name))) {
                 continue;
             }
             PackageInfo aliasInfo = packageInfoFromInstalled(installed);
-            aliasInfo.name = requestName;
+            aliasInfo.name = canonicalRequest;
             aliasInfo.packageType = "alias";
             if (aliasInfo.summary.empty()) {
                 aliasInfo.summary = "Alias for " + installed.metadata.name;

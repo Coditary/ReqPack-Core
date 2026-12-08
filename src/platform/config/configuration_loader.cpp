@@ -480,12 +480,14 @@ ReqPackConfig load_config_from_lua(const std::filesystem::path& configPath, cons
 
     sol::load_result loadResult = lua.load_file(resolvedConfigPath.string());
     if (!loadResult.valid()) {
-        return config;
+        const sol::error error = loadResult;
+        throw ConfigLoadError(resolvedConfigPath.string(), error.what());
     }
 
     const sol::protected_function_result executionResult = loadResult();
     if (!executionResult.valid()) {
-        return config;
+        const sol::error error = executionResult;
+        throw ConfigLoadError(resolvedConfigPath.string(), error.what());
     }
 
     sol::table root;
@@ -496,7 +498,8 @@ ReqPackConfig load_config_from_lua(const std::filesystem::path& configPath, cons
         if (configObject.get_type() == sol::type::table) {
             root = configObject.as<sol::table>();
         } else {
-            return config;
+            throw ConfigLoadError(resolvedConfigPath.string(),
+                                  "config file must return a table or assign a global config table");
         }
     }
 
@@ -528,11 +531,16 @@ ReqPackConfig load_config_from_lua(const std::filesystem::path& configPath, cons
         }
         sol::load_result localLoad = lua.load_file(localPath.string());
         if (!localLoad.valid()) {
-            return;
+            const sol::error error = localLoad;
+            throw ConfigLoadError(localPath.string(), error.what());
         }
         const sol::protected_function_result localResult = localLoad();
-        if (!localResult.valid() || localResult.get_type() != sol::type::table) {
-            return;
+        if (!localResult.valid()) {
+            const sol::error error = localResult;
+            throw ConfigLoadError(localPath.string(), error.what());
+        }
+        if (localResult.get_type() != sol::type::table) {
+            throw ConfigLoadError(localPath.string(), "security.local.lua must return a table");
         }
         load_security_section(localResult, config);
     };

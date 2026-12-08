@@ -1,5 +1,6 @@
 #include "sbom_exporter_internal.h"
 
+#include "ecosystem/plugin_host/native_rqp/rqp_plugin_internal.h"
 #include "rqp/security/cyclonedx.h"
 #include "workflows/reporting/report_format_common.hpp"
 
@@ -25,6 +26,15 @@ std::vector<Graph::vertex_descriptor> ordered_vertices(const Graph& graph) {
     for (; it != end; ++it) {
         vertices.push_back(*it);
     }
+    std::sort(vertices.begin(), vertices.end(), [&](const Graph::vertex_descriptor left,
+                                                    const Graph::vertex_descriptor right) {
+        const std::string leftName = rqp_canonical_package_name(graph[left].name);
+        const std::string rightName = rqp_canonical_package_name(graph[right].name);
+        if (leftName != rightName) {
+            return leftName < rightName;
+        }
+        return graph[left].version < graph[right].version;
+    });
     return vertices;
 }
 
@@ -42,9 +52,9 @@ std::string sbom_component_ref(const Package& package) {
 
 std::string package_display_name(const Package& package) {
     if (package.localTarget && !package.sourcePath.empty()) {
-        return std::filesystem::path(package.sourcePath).filename().string();
+        return rqp_canonical_package_name(std::filesystem::path(package.sourcePath).filename().string());
     }
-    return package.name;
+    return rqp_canonical_package_name(package.name);
 }
 
 } // namespace sbom_exporter_internal
@@ -64,7 +74,8 @@ std::string SbomExporter::renderJson(const Graph& graph, const bool cyclonedx) c
         const Package& package = graph[vertices[index]];
         stream << "    {\n";
         stream << "      \"system\": \"" << rqp_json_escape(package.system) << "\",\n";
-        stream << "      \"name\": \"" << rqp_json_escape(package.name) << "\",\n";
+        stream << "      \"name\": \"" << rqp_json_escape(sbom_exporter_internal::package_display_name(package))
+               << "\",\n";
         stream << "      \"displayName\": \"" << rqp_json_escape(sbom_exporter_internal::package_display_name(package))
                << "\",\n";
         stream << "      \"version\": \"" << rqp_json_escape(package.version) << "\",\n";

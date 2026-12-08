@@ -131,8 +131,10 @@ Executer::createTaskGroupsFromRecords(const std::vector<TransactionItemRecord>& 
     std::vector<TaskGroup> groups;
 
     for (const TransactionItemRecord& record : records) {
-        if (groups.empty() || groups.back().action != record.package.action ||
-            groups.back().system != record.package.system) {
+        const bool startsNewGroup = groups.empty() || groups.back().action != record.package.action ||
+                                    groups.back().system != record.package.system || record.package.localTarget ||
+                                    groups.back().usesLocalTarget;
+        if (startsNewGroup) {
             groups.push_back(TaskGroup {
                 .action = record.package.action, .system = record.package.system, .flags = record.package.flags});
         } else {

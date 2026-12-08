@@ -1,6 +1,7 @@
 #include "serve_remote_internal.h"
 #include "workflows/remote/serve_remote_readonly_policy.h"
 
+#include "platform/config/configuration.h"
 #include "platform/common/build_info.h"
 #include "workflows/orchestrator/orchestrator.h"
 #include "ecosystem/registry/registry.h"
@@ -176,7 +177,13 @@ bool reload_remote_state(RemoteServerState& state, Logger& logger, std::string& 
     try {
         ReqPackConfig defaults = default_reqpack_config();
         defaults.registry.remoteUrl = "https://github.com/Coditary/rqp-registry.git";
-        ReqPackConfig config = load_config_from_lua(state.configPath, defaults);
+        ReqPackConfig config;
+        try {
+            config = load_config_from_lua(state.configPath, defaults);
+        } catch (const ConfigLoadError& loadError) {
+            error = loadError.what();
+            return false;
+        }
         config = apply_config_overrides(config, state.configOverrides);
         const std::filesystem::path workspacePluginDirectory = std::filesystem::current_path() / "plugins";
         if (!state.configOverrides.pluginDirectory.has_value() &&

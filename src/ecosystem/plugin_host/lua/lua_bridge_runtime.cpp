@@ -1,23 +1,62 @@
 #include "ecosystem/plugin_host/lua/lua_bridge_runtime.h"
 
 #include "ecosystem/plugin_host/lua/lua_env_ffi.h"
+#include "output/diagnostic.h"
 
 #include <array>
+#include <cctype>
+#include <filesystem>
+#include <string>
 
 namespace {
+
+std::string plugin_id_from_script_path(const std::string& path) {
+    const std::filesystem::path script(path);
+    const std::string parent = script.parent_path().filename().string();
+    return parent.empty() ? script.stem().string() : parent;
+}
+
+std::string load_failure_location(const std::string& luaError) {
+    const std::size_t luaPos = luaError.rfind(".lua");
+    if (luaPos == std::string::npos) {
+        return "run.lua";
+    }
+    std::size_t start = luaError.rfind('/', luaPos);
+    if (start == std::string::npos) {
+        start = luaError.rfind('\\', luaPos);
+    }
+    const std::size_t from = start == std::string::npos ? 0 : start + 1;
+    std::size_t end = luaPos + 4;
+    if (end < luaError.size() && luaError[end] == ':' && end + 1 < luaError.size()
+        && std::isdigit(static_cast<unsigned char>(luaError[end + 1]))) {
+        end = luaError.find(':', end + 1);
+        if (end == std::string::npos) {
+            end = luaError.size();
+        }
+    }
+    return luaError.substr(from, end - from);
+}
 
 bool execute_file(sol::state& lua, Logger& logger, const std::string& path) {
     sol::load_result loadResult = lua.load_file(path);
     if (!loadResult.valid()) {
         sol::error err = loadResult;
-        log_lua_error(logger, "load", path + ": " + err.what());
+        const std::string pluginId = plugin_id_from_script_path(path);
+        const std::string location = load_failure_location(std::string(err.what()));
+        logger.diagnostic(make_warning_diagnostic(
+            "plugin",
+            "⚠ plugin '" + pluginId + "': failed to load (" + location + ")"));
         return false;
     }
 
     const sol::protected_function_result executionResult = loadResult();
     if (!executionResult.valid()) {
         sol::error err = executionResult;
-        log_lua_error(logger, "exec", path + ": " + err.what());
+        const std::string pluginId = plugin_id_from_script_path(path);
+        const std::string location = load_failure_location(std::string(err.what()));
+        logger.diagnostic(make_warning_diagnostic(
+            "plugin",
+            "⚠ plugin '" + pluginId + "': failed to load (" + location + ")"));
         return false;
     }
 

@@ -85,7 +85,7 @@ bool RegistryDatabase::refreshMainRegistry(bool* changed, bool forceRefresh) con
     }
 
     if (needsBootstrap) {
-        const bool bootstrapped = this->bootstrap_registry();
+        const bool bootstrapped = this->bootstrap_registry(forceRefresh);
         {
             std::lock_guard<std::mutex> lock(this->mutex);
             this->bootstrapped = bootstrapped;

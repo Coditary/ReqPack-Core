@@ -1,5 +1,6 @@
 #include <catch2/catch.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -1362,4 +1363,65 @@ TEST_CASE("configuration reports invalid jobs CLI combinations", "[unit][configu
         REQUIRE(overrides.errorMessage.has_value());
         CHECK(overrides.errorMessage->find("missing value for --log-category") != std::string::npos);
     }
+    {
+        const std::vector<std::string> arguments {"-c"};
+        std::size_t index = 0;
+        ReqPackConfigOverrides overrides;
+        REQUIRE(consume_cli_config_flag(arguments, index, overrides));
+        REQUIRE(overrides.errorMessage.has_value());
+        CHECK(overrides.errorMessage->find("missing value for flag '-c'") != std::string::npos);
+    }
+    {
+        const std::vector<std::string> arguments {"--archive-password"};
+        std::size_t index = 0;
+        ReqPackConfigOverrides overrides;
+        REQUIRE(consume_cli_config_flag(arguments, index, overrides));
+        REQUIRE(overrides.errorMessage.has_value());
+        CHECK(overrides.errorMessage->find("missing value for flag '--archive-password'") != std::string::npos);
+    }
+    {
+        const std::vector<std::string> arguments {"--on-unsafe", "shrug"};
+        std::size_t index = 0;
+        ReqPackConfigOverrides overrides;
+        REQUIRE_FALSE(consume_cli_config_flag(arguments, index, overrides));
+        REQUIRE(overrides.errorMessage.has_value());
+        CHECK(overrides.errorMessage->find("invalid value for --on-unsafe") != std::string::npos);
+        CHECK(overrides.errorMessage->find("shrug") != std::string::npos);
+    }
+    {
+        const std::vector<std::string> arguments {"--score-threshold", "nope"};
+        std::size_t index = 0;
+        ReqPackConfigOverrides overrides;
+        REQUIRE_FALSE(consume_cli_config_flag(arguments, index, overrides));
+        REQUIRE(overrides.errorMessage.has_value());
+        CHECK(overrides.errorMessage->find("invalid value for --score-threshold") != std::string::npos);
+    }
+}
+
+TEST_CASE("list without system skips catalog-only registry plugins", "[unit][cli][parse][list]") {
+    Cli cli;
+    ReqPackConfig config = default_reqpack_config();
+    TempDir tempDir {"reqpack-cli-list-installed-only"};
+    write_test_plugin_bundles(tempDir.path() / "plugins");
+    config.registry.pluginDirectory = (tempDir.path() / "plugins").string();
+    config.registry.databasePath = (tempDir.path() / "registry-db").string();
+    config.registry.sources["huggingface"] = RegistrySourceEntry {
+        .source = "https://example.test/huggingface.lua",
+        .alias = false,
+        .description = "catalog only",
+        .role = "package-manager",
+    };
+
+    RegistryDatabase database(config);
+    REQUIRE(database.ensureReady());
+    REQUIRE(database.getRecord("huggingface").has_value());
+
+    const std::vector<Request> requests = cli.parse(std::vector<std::string> {"list"}, config);
+    std::vector<std::string> systems;
+    for (const Request& request : requests) {
+        systems.push_back(request.system);
+    }
+    CHECK(std::find(systems.begin(), systems.end(), "rqp") != systems.end());
+    CHECK(std::find(systems.begin(), systems.end(), "dnf") != systems.end());
+    CHECK(std::find(systems.begin(), systems.end(), "huggingface") == systems.end());
 }

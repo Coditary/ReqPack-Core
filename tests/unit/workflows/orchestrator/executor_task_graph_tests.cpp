@@ -235,6 +235,86 @@ function plugin.shutdown() return true end
     CHECK(executer.execute(&graph));
 }
 
+TEST_CASE("executor installs each local target separately from registry packages", "[unit][executor_task_graph]") {
+    TempDir tempDir {"reqpack-executor-graph-local-split"};
+    ReqPackConfig config = make_executor_graph_config(tempDir.path());
+
+    const char* SPLIT_PLUGIN = R"(
+plugin = {}
+
+local function shell_quote(value)
+  return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
+end
+
+function plugin.getName() return "localer" end
+function plugin.getVersion() return "1.0.0" end
+function plugin.getRequirements() return {} end
+function plugin.getCategories() return { "pkg" } end
+function plugin.getMissingPackages(packages) return packages end
+function plugin.install(context, packages)
+  local names = {}
+  for _, package in ipairs(packages) do
+    names[#names + 1] = package.name
+  end
+  reqpack.exec.run("printf '%s\n' " .. shell_quote(table.concat(names, ",")) .. " > " .. shell_quote(context.plugin.dir .. "/installed.txt"))
+  return true
+end
+function plugin.installLocal(context, path)
+  reqpack.exec.run("printf '%s\n' " .. shell_quote(path) .. " >> " .. shell_quote(context.plugin.dir .. "/local.txt"))
+  return path ~= ""
+end
+function plugin.remove(context, packages) return true end
+function plugin.update(context, packages) return true end
+function plugin.list(context) return {} end
+function plugin.search(context, prompt) return {} end
+function plugin.info(context, package) return { name = package, version = "1.0.0" } end
+function plugin.shutdown() return true end
+)";
+
+    add_plugin_script(tempDir.path() / "plugins", "localer", SPLIT_PLUGIN);
+
+    Registry registry(config);
+    registry.scanDirectory(config.registry.pluginDirectory);
+    Executer executer(&registry, config);
+
+    const std::filesystem::path firstArtifact = tempDir.path() / "first.rpm";
+    const std::filesystem::path secondArtifact = tempDir.path() / "second.rpm";
+    write_file(firstArtifact, "rpm");
+    write_file(secondArtifact, "rpm");
+
+    Graph graph = make_linear_graph({
+        Package {
+            .action = ActionType::INSTALL,
+            .system = "localer",
+            .name = "first.rpm",
+            .sourcePath = firstArtifact.string(),
+            .localTarget = true,
+        },
+        Package {
+            .action = ActionType::INSTALL,
+            .system = "localer",
+            .name = "second.rpm",
+            .sourcePath = secondArtifact.string(),
+            .localTarget = true,
+        },
+        Package {.action = ActionType::INSTALL, .system = "localer", .name = "from-registry"},
+    });
+
+    CHECK(executer.execute(&graph));
+
+    std::ifstream localLog(tempDir.path() / "plugins" / "localer" / "local.txt");
+    REQUIRE(localLog.is_open());
+    std::string localContents((std::istreambuf_iterator<char>(localLog)), std::istreambuf_iterator<char>());
+    CHECK(localContents.find(firstArtifact.string()) != std::string::npos);
+    CHECK(localContents.find(secondArtifact.string()) != std::string::npos);
+
+    std::ifstream installLog(tempDir.path() / "plugins" / "localer" / "installed.txt");
+    REQUIRE(installLog.is_open());
+    std::string installContents((std::istreambuf_iterator<char>(installLog)), std::istreambuf_iterator<char>());
+    CHECK(installContents.find("from-registry") != std::string::npos);
+    CHECK(installContents.find("first.rpm") == std::string::npos);
+}
+
 TEST_CASE("executor schedules dependency edges between task groups", "[unit][executor_task_graph]") {
     TempDir tempDir {"reqpack-executor-graph-deps"};
     ReqPackConfig config = make_executor_graph_config(tempDir.path());

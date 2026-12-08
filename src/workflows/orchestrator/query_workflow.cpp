@@ -14,8 +14,11 @@
 #include "output/package_table_format.h"
 #include "output/query_result_json.h"
 
+#include <rqp/security/json_util.h>
+
 #include <chrono>
 #include <iomanip>
+#include <iostream>
 #include <sstream>
 #include <unistd.h>
 #include <utility>
@@ -161,7 +164,8 @@ std::string format_search_result_footer(const std::vector<Request>& requests, co
     }
     footer << itemCount << (itemCount == 1 ? " package found" : " packages found") << " in " << std::fixed
            << std::setprecision(2) << (static_cast<double>(totalElapsedMs) / 1000.0) << 's';
-    if (!requests.empty() && !requests.front().system.empty()) {
+    const bool alreadyInstalled = itemCount == 1 && (items.front().installed == "true" || items.front().status == "installed");
+    if (!alreadyInstalled && !requests.empty() && !requests.front().system.empty()) {
         std::string installTarget = requests.front().system + ":<name>";
         if (itemCount == 1) {
             installTarget = requests.front().system + ":" + package_table_display_name(items.front().name);
@@ -199,7 +203,11 @@ CommandOutput package_info_output(const Request& request, PackageInfo item) {
     if (!package_info_has_details(item)) {
         output.success = false;
         output.failed = 1;
-        output.blocks.push_back(make_command_message_block("No package info found"));
+        const std::string packageName =
+            request.packages.empty() ? std::string {} : request.packages.front();
+        const std::string system = request.system.empty() ? std::string {"rqp"} : request.system;
+        output.blocks.push_back(make_command_message_block("error: package '" + packageName + "' not found in '" +
+                                                           system + "'"));
         return output;
     }
     if (item.system.empty()) {
@@ -256,6 +264,39 @@ std::vector<PackageInfo> collect_search_items(const std::vector<Request>& reques
     return items;
 }
 
+bool explicit_request_plugin_failed(Registry* registry, const std::vector<Request>& requests, std::string& system) {
+    if (registry == nullptr) {
+        return false;
+    }
+    for (const Request& request : requests) {
+        if (request.system.empty()) {
+            continue;
+        }
+        if (registry->getState(request.system) == PluginState::FAILED) {
+            system = request.system;
+            return true;
+        }
+    }
+    return false;
+}
+
+int finish_failed_plugin_query(bool jsonOutput, const std::string& system) {
+    const std::string message = "Plugin '" + system +
+                                "' failed to load. The warning above names the file and line. Other backends are unaffected.";
+    if (jsonOutput) {
+        std::cout << "{\"ok\":false,\"error\":\"" << rqp_json_escape(message) << "\"}\n";
+        std::cout.flush();
+        return 1;
+    }
+    CommandOutput output;
+    output.mode = DisplayMode::LIST;
+    output.success = false;
+    output.failed = 1;
+    output.blocks.push_back(make_command_message_block(message));
+    render_command_output(output);
+    return 1;
+}
+
 bool search_requests_are_interactive(const std::vector<Request>& requests) {
     for (const Request& request : requests) {
         if (orchestrator_compliance_prep::request_has_flag(request, "interactive")) {
@@ -275,6 +316,10 @@ int QueryWorkflow::run(const OrchestratorServices& services, ActionType action,
 
     if (action == ActionType::LIST) {
         const std::vector<PackageInfo> items = collect_list_items(requests, executor);
+        std::string failedSystem;
+        if (explicit_request_plugin_failed(services.registry, requests, failedSystem)) {
+            return finish_failed_plugin_query(jsonOutput, failedSystem);
+        }
         if (jsonOutput) {
             emit_query_packages_json(ActionType::LIST, items);
             return 0;
@@ -285,8 +330,23 @@ int QueryWorkflow::run(const OrchestratorServices& services, ActionType action,
 
     if (action == ActionType::OUTDATED) {
         const std::vector<PackageInfo> items = collect_outdated_items(requests, executor);
+        std::string failedSystem;
+        if (explicit_request_plugin_failed(services.registry, requests, failedSystem)) {
+            return finish_failed_plugin_query(jsonOutput, failedSystem);
+        }
         if (jsonOutput) {
             emit_query_packages_json(ActionType::OUTDATED, items);
+            return 0;
+        }
+        if (items.empty()) {
+            CommandOutput output;
+            output.mode = DisplayMode::OUTDATED;
+            output.success = true;
+            std::string system = requests.empty() ? std::string {} : requests.front().system;
+            const std::string message = system.empty() ? "✓ All packages are up to date"
+                                                       : "✓ All " + system + " packages are up to date";
+            output.blocks.push_back(make_command_message_block(message));
+            render_command_output(output);
             return 0;
         }
         render_command_output(package_table_output(ActionType::OUTDATED, requests, items));
@@ -296,6 +356,10 @@ int QueryWorkflow::run(const OrchestratorServices& services, ActionType action,
     if (action == ActionType::SEARCH) {
         const auto wallStartedAt = std::chrono::steady_clock::now();
         const std::vector<PackageInfo> items = collect_search_items(requests, executor);
+        std::string failedSystem;
+        if (explicit_request_plugin_failed(services.registry, requests, failedSystem)) {
+            return finish_failed_plugin_query(jsonOutput, failedSystem);
+        }
 
         if (!jsonOutput && search_requests_are_interactive(requests) && isatty(STDIN_FILENO) != 0) {
             if (const std::optional<SearchInteractiveSelection> selection =
@@ -320,7 +384,8 @@ int QueryWorkflow::run(const OrchestratorServices& services, ActionType action,
         const int totalElapsedMs = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                                         std::chrono::steady_clock::now() - wallStartedAt)
                                                         .count());
-        Logger::instance().displayUnindentedText(format_search_result_footer(requests, items, totalElapsedMs));
+        Logger::instance().displayUnindentedText(
+            "\n" + format_search_result_footer(requests, items, totalElapsedMs));
         Logger::instance().flushSync();
         return 0;
     }

@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <map>
 #include <cstdlib>
 #include <cstring>
 #include <iomanip>
@@ -274,7 +275,14 @@ std::string AuditExporter::renderTable(const Graph& graph, const std::vector<Val
     rows.reserve(findings.size());
     std::vector<std::string> messages;
     messages.reserve(findings.size());
+    std::vector<ValidationFinding> tableFindings;
+    std::map<std::string, int> unmappedSystems;
     for (const ValidationFinding& finding : findings) {
+        const std::string msg = message_for(finding);
+        if (msg.find("no OSV ecosystem mapping") != std::string::npos) {
+            ++unmappedSystems[finding.package.system.empty() ? "unknown" : finding.package.system];
+            continue;
+        }
         const std::optional<Package> matchedPackage = find_matching_package(graph, finding);
         const Package& resolved = matchedPackage.has_value() ? matchedPackage.value() : finding.package;
 
@@ -289,7 +297,22 @@ std::string AuditExporter::renderTable(const Graph& graph, const std::vector<Val
             finding.severity.empty() ? "unassigned" : finding.severity,
             scoreStream.str(),
         });
-        messages.push_back(message_for(finding));
+        messages.push_back(msg);
+        tableFindings.push_back(finding);
+    }
+
+    for (const auto& [system, count] : unmappedSystems) {
+        stream << "⚠ " << system << ": skipped " << count << " packages (no OSV ecosystem mapping configured)\n";
+        stream << "  hint: Set security.osvEcosystemMap[\"" << system << "\"] or run 'rqp security status'\n";
+    }
+    if (!unmappedSystems.empty()) {
+        stream << '\n';
+    }
+    if (rows.empty()) {
+        if (unmappedSystems.empty()) {
+            stream << "No vulnerabilities or audit findings detected.\n";
+        }
+        return stream.str();
     }
 
     const std::size_t terminalWidth = terminal_width();
@@ -301,16 +324,11 @@ std::string AuditExporter::renderTable(const Graph& graph, const std::vector<Val
     }
     stream << "MESSAGE\n";
 
-    for (std::size_t index = 0; index < TABLE_COLUMNS.size(); ++index) {
-        append_table_cell(stream, std::string(widths[index], '-'), widths[index]);
-    }
-    stream << std::string(std::max<std::size_t>(7, messageWidth), '-') << '\n';
-
-    for (std::size_t rowIndex = 0; rowIndex < findings.size(); ++rowIndex) {
+    for (std::size_t rowIndex = 0; rowIndex < tableFindings.size(); ++rowIndex) {
         const auto messageLines = disableWrap ? std::vector<std::string> {normalize_table_value(messages[rowIndex])}
                                               : wrap_table_text(messages[rowIndex], messageWidth);
         const std::string severityColor =
-            colorizeSeverity ? severity_color_spec_for(findings[rowIndex]) : std::string {};
+            colorizeSeverity ? severity_color_spec_for(tableFindings[rowIndex]) : std::string {};
         for (std::size_t lineIndex = 0; lineIndex < messageLines.size(); ++lineIndex) {
             for (std::size_t columnIndex = 0; columnIndex < TABLE_COLUMNS.size(); ++columnIndex) {
                 const bool colorizeColumn = lineIndex == 0 && columnIndex == 4 && !severityColor.empty();

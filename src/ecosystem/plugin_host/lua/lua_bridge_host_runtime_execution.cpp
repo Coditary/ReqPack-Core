@@ -46,11 +46,18 @@ ExecResult LuaBridgeHostRuntime::executeCommandWithPolicy(const std::string& sou
     if (m_execOverride) {
         return m_execOverride(sourceId, command);
     }
+
+    const PluginSecurityMetadata metadata = m_securityMetadata->value_or(PluginSecurityMetadata {});
+    if (const std::optional<std::string> privilegeError =
+            LuaBridgeExecutionPolicy::validatePrivilege(metadata, m_pluginId, command);
+        privilegeError.has_value()) {
+        return denyExecution(privilegeError.value());
+    }
+
     if (!shouldEnforceExecutionPolicy()) {
         return run_plugin_command(m_logger, sourceId, m_pluginId, command, silent);
     }
 
-    const PluginSecurityMetadata metadata = m_securityMetadata->value_or(PluginSecurityMetadata {});
     if (const std::optional<std::string> error =
             LuaBridgeExecutionPolicy::validate(metadata, m_pluginId, m_pluginDirectory, command, m_runtimeWriteRoots);
         error.has_value()) {
@@ -65,11 +72,18 @@ ExecResult LuaBridgeHostRuntime::executeCommandWithPolicy(const std::string& sou
     if (m_execOverride) {
         return m_execOverride(sourceId, command);
     }
+
+    const PluginSecurityMetadata metadata = m_securityMetadata->value_or(PluginSecurityMetadata {});
+    if (const std::optional<std::string> privilegeError =
+            LuaBridgeExecutionPolicy::validatePrivilege(metadata, m_pluginId, command);
+        privilegeError.has_value()) {
+        return denyExecution(privilegeError.value());
+    }
+
     if (!shouldEnforceExecutionPolicy()) {
         return run_plugin_command(m_logger, sourceId, m_pluginId, command, rules, silent);
     }
 
-    const PluginSecurityMetadata metadata = m_securityMetadata->value_or(PluginSecurityMetadata {});
     if (const std::optional<std::string> error =
             LuaBridgeExecutionPolicy::validate(metadata, m_pluginId, m_pluginDirectory, command, m_runtimeWriteRoots);
         error.has_value()) {

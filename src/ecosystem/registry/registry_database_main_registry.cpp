@@ -48,7 +48,7 @@ bool path_has_json_extension(const std::string& path) {
 
 } // namespace
 
-bool RegistryDatabase::bootstrap_registry() const {
+bool RegistryDatabase::bootstrap_registry(bool forceRefresh) const {
     const RegistrySourceMap explicitSources = collect_explicit_registry_sources(this->config);
     const auto seedExplicitSources = [&]() { return explicitSources.empty() || this->write_records(explicitSources); };
 
@@ -56,7 +56,7 @@ bool RegistryDatabase::bootstrap_registry() const {
         return seedExplicitSources();
     }
 
-    const bool mainRegistryReady = this->sync_main_registry();
+    const bool mainRegistryReady = this->sync_main_registry(nullptr, forceRefresh);
 
     const bool explicitReady = seedExplicitSources();
     return explicitReady && (mainRegistryReady || !explicitSources.empty());
@@ -96,6 +96,10 @@ bool RegistryDatabase::sync_main_registry(bool* changed, bool forceRefresh) cons
 
     if (!is_json_registry_remote(this->config)) {
         return true;
+    }
+
+    if (!forceRefresh && !this->should_refresh_registry()) {
+        return !this->load_all_records().empty();
     }
 
     const std::string source =

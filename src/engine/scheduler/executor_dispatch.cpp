@@ -109,8 +109,9 @@ std::vector<Executer::TransactionRecord> Executer::executeTaskGroup(const TaskGr
             record.errorMessage = "plugin load failed";
         }
         Logger::instance().diagnostic(plugin_group_failure_diagnostic(
-            taskGroup.system, "Plugin load failed for system '" + taskGroup.system + "'",
-            "ReqPack could not load requested plugin implementation before executing operation."));
+            taskGroup.system, "Plugin '" + taskGroup.system + "' failed to load",
+            "run.lua has a syntax error, a missing required function, or the plugin directory is incomplete. "
+            "The load warning names the file and line. Other backends keep working."));
         return records;
     }
 

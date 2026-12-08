@@ -336,19 +336,32 @@ bool any_write_scope_allows_path(const std::vector<PluginWriteScope>& scopes, co
 
 } // namespace
 
+std::optional<std::string> LuaBridgeExecutionPolicy::validatePrivilege(const PluginSecurityMetadata& metadata,
+                                                                     const std::string& pluginId,
+                                                                     const std::string& command) {
+    const ShellCommandInspection inspection = inspect_shell_command(command);
+    if (!inspection.requestsPrivilege || metadata.privilegeLevel == "sudo") {
+        return std::nullopt;
+    }
+    return "execution policy denied for plugin '" + pluginId +
+           "': command requests sudo or doas, but privilegeLevel is '" + metadata.privilegeLevel +
+           "'. User-space backends are never escalated. Blocked command: " + command;
+}
+
 std::optional<std::string>
 LuaBridgeExecutionPolicy::validate(const PluginSecurityMetadata& metadata, const std::string& pluginId,
                                    const std::string& pluginDirectory, const std::string& command,
                                    const std::vector<std::filesystem::path>& runtimeWriteRoots) {
+    if (const std::optional<std::string> privilegeError = validatePrivilege(metadata, pluginId, command);
+        privilegeError.has_value()) {
+        return privilegeError;
+    }
+
     if (std::find(metadata.capabilities.begin(), metadata.capabilities.end(), "exec") == metadata.capabilities.end()) {
         return "execution policy denied for plugin '" + pluginId + "': shell command requires capability 'exec'.";
     }
 
     const ShellCommandInspection inspection = inspect_shell_command(command);
-    if (inspection.requestsPrivilege && metadata.privilegeLevel != "sudo") {
-        return "execution policy denied for plugin '" + pluginId +
-               "': command requests privilege escalation but privilegeLevel is '" + metadata.privilegeLevel + "'.";
-    }
 
     const std::filesystem::path workingDirectory = current_working_directory_or(std::filesystem::path(pluginDirectory));
     const std::filesystem::path normalizedPluginDirectory = std::filesystem::path(pluginDirectory).lexically_normal();

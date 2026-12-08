@@ -550,7 +550,7 @@ TEST_CASE("configuration loads lua config, expands paths, and preserves fallback
     CHECK(std::filesystem::path(config.selfUpdate.linkPath) == home / "bin/rqp");
 }
 
-TEST_CASE("configuration falls back for missing or invalid lua config files", "[unit][configuration][load]") {
+TEST_CASE("configuration falls back only when the lua config file is missing", "[unit][configuration][load]") {
     TempDir tempDir {"reqpack-config-fallback"};
     ReqPackConfig fallback;
     fallback.applicationName = "FallbackApp";
@@ -562,9 +562,39 @@ TEST_CASE("configuration falls back for missing or invalid lua config files", "[
 
     const std::filesystem::path invalidPath = tempDir.path() / "invalid.lua";
     write_file(invalidPath, "this is not valid lua");
-    const ReqPackConfig invalid = load_config_from_lua(invalidPath, fallback);
-    CHECK(invalid.applicationName == "FallbackApp");
-    CHECK(invalid.interaction.interactive);
+    try {
+        (void)load_config_from_lua(invalidPath, fallback);
+        FAIL("syntax errors must not fall back to defaults");
+    } catch (const ConfigLoadError& error) {
+        const std::string message = error.what();
+        CHECK(message.find(invalidPath.filename().string()) != std::string::npos);
+        CHECK(message.find(":1:") != std::string::npos);
+        CHECK(error.path() == invalidPath.string());
+    }
+
+    const std::filesystem::path linePath = tempDir.path() / "line-four.lua";
+    write_file(linePath, "-- keep\n-- the\n-- error\n!!!\n");
+    try {
+        (void)load_config_from_lua(linePath, fallback);
+        FAIL("line 4 syntax error must be reported");
+    } catch (const ConfigLoadError& error) {
+        const std::string message = error.what();
+        CHECK(message.find("line-four.lua") != std::string::npos);
+        CHECK(message.find(":4:") != std::string::npos);
+    }
+
+    const std::filesystem::path runtimePath = tempDir.path() / "runtime.lua";
+    write_file(runtimePath, "error('config refused at runtime')\n");
+    try {
+        (void)load_config_from_lua(runtimePath, fallback);
+        FAIL("runtime config errors must not fall back to defaults");
+    } catch (const ConfigLoadError& error) {
+        CHECK(std::string(error.what()).find("config refused at runtime") != std::string::npos);
+    }
+
+    const std::filesystem::path scalarPath = tempDir.path() / "scalar.lua";
+    write_file(scalarPath, "return 42\n");
+    REQUIRE_THROWS_AS(load_config_from_lua(scalarPath, fallback), ConfigLoadError);
 
     const std::filesystem::path globalConfigPath = tempDir.path() / "global-config.lua";
     write_file(globalConfigPath, R"(
