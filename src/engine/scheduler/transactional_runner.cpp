@@ -146,20 +146,18 @@ std::vector<Executer::TransactionRecord> TransactionalRunner::runTaskGroup(const
     for (const Package& package : failedPackages) {
         const bool unavailable = unavailablePackages.find(packageRequestSpec(package)) != unavailablePackages.end();
         const std::string errorMessage = unavailable ? "package unavailable" : "plugin action failed";
-        if (!pluginReportedFailure) {
-            if (Logger::instance().quietTransactionTranscript()) {
-                std::string reason = pluginFailureMessage;
-                if (unavailable) {
-                    reason = "package unavailable";
-                } else if (reason.empty()) {
-                    reason = "plugin action failed";
-                }
-                Logger::instance().displayItemFailure(package_item_id(taskGroup.system, package), reason);
-            } else {
-                Logger::instance().displayItemFailure(package_item_id(taskGroup.system, package),
-                                                      package_failure_diagnostic(taskGroup.system, package.name,
-                                                                                 unavailable));
-            }
+        std::string reason = pluginFailureMessage;
+        if (unavailable) {
+            reason = "package unavailable";
+        } else if (reason.empty()) {
+            reason = "plugin action failed";
+        }
+        if (Logger::instance().quietTransactionTranscript() || !pluginFailureMessage.empty()) {
+            Logger::instance().displayItemFailure(package_item_id(taskGroup.system, package), reason);
+        } else if (!pluginReportedFailure) {
+            Logger::instance().displayItemFailure(package_item_id(taskGroup.system, package),
+                                                  package_failure_diagnostic(taskGroup.system, package.name,
+                                                                             unavailable));
         }
         appendFailureRecord(package, errorMessage);
     }

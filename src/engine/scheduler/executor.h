@@ -51,6 +51,7 @@ class Executer {
     mutable std::string activeRunId;
     mutable int requestedItemCount {0};
     mutable bool inputAlreadyFiltered {false};
+    mutable std::vector<std::string> requestedItemIds {};
 
     void startTransactionDb() const;
     bool canWriteToVirtualFileSystem() const;
@@ -102,6 +103,7 @@ class Executer {
     ~Executer();
 
     void setRequestedItemCount(int count, bool inputAlreadyFiltered = false) const;
+    void setRequestedItemIds(std::vector<std::string> itemIds) const;
     bool execute(Graph* graph);
     bool updateSystem(const Request& request) const;
     std::vector<bool> updateSystems(const std::vector<Request>& requests) const;

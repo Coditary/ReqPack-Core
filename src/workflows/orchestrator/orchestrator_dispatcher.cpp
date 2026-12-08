@@ -129,7 +129,8 @@ int OrchestratorDispatcher::run(Orchestrator& orchestrator) {
         return exitCode;
     }
 
-    const int exitCode = MutationWorkflow::runValidatedExecute(services, graph, requestedItemCount);
+    const int exitCode =
+        MutationWorkflow::runValidatedExecute(services, graph, requestedItemCount, orchestrator.requests);
     orchestrator_request_prep::cleanup_temp_files(tempFiles);
     return exitCode;
 }

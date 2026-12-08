@@ -7,6 +7,8 @@
 #include "ecosystem/plugin_host/lua/exec_rules.h"
 
 #include <algorithm>
+#include <optional>
+#include <set>
 #include <vector>
 
 bool Executer::execute(Graph* graph) {
@@ -65,24 +67,57 @@ bool Executer::execute(Graph* graph) {
     }
 
     const bool jsonOutput = this->config.display.jsonOutput;
+    auto task_group_needs_sudo = [](const TaskGroup& group) {
+        IPlugin* plugin = group.plugin;
+        if (plugin == nullptr) {
+            return false;
+        }
+        const std::optional<PluginSecurityMetadata> metadata = plugin->getSecurityMetadata();
+        return metadata.has_value() && metadata->privilegeLevel == "sudo";
+    };
     if (!taskGroups.empty() && !jsonOutput && !this->config.execution.dryRun &&
-        actionUsesMissingPackageFilter(taskGroups.front().action)) {
+        std::any_of(taskGroups.begin(), taskGroups.end(), task_group_needs_sudo)) {
         warm_privilege_ticket_if_needed();
     }
 
     bool sessionBegun = false;
-    if (!taskGroups.empty() && !jsonOutput) {
+    if ((!allTaskGroups.empty() || !this->requestedItemIds.empty()) && !jsonOutput) {
         std::vector<std::string> itemIds;
+        std::set<std::string> executableIds;
         for (const TaskGroup& tg : taskGroups) {
             if (tg.usesLocalTarget) {
-                itemIds.push_back(tg.system + ":local");
+                executableIds.insert(tg.system + ":local");
             } else {
                 for (const Package& pkg : tg.packages) {
-                    itemIds.push_back(package_item_id(tg.system, pkg));
+                    executableIds.insert(package_item_id(tg.system, pkg));
                 }
             }
         }
-        Logger::instance().displaySessionBegin(displayModeFromAction(taskGroups.front().action), itemIds);
+        if (!this->requestedItemIds.empty()) {
+            itemIds = this->requestedItemIds;
+        } else {
+            for (const TaskGroup& tg : allTaskGroups) {
+                if (tg.usesLocalTarget) {
+                    itemIds.push_back(tg.system + ":local");
+                } else {
+                    for (const Package& pkg : tg.packages) {
+                        itemIds.push_back(package_item_id(tg.system, pkg));
+                    }
+                }
+            }
+        }
+        const ActionType sessionAction = !allTaskGroups.empty() ? allTaskGroups.front().action
+                                          : !taskGroups.empty()   ? taskGroups.front().action
+                                                                  : ActionType::INSTALL;
+        Logger::instance().displaySessionBegin(displayModeFromAction(sessionAction), itemIds);
+        const std::string skippedReason = sessionAction == ActionType::REMOVE ? "not installed"
+                                          : sessionAction == ActionType::UPDATE ? "already up to date"
+                                                                                : "already installed";
+        for (const std::string& itemId : itemIds) {
+            if (!executableIds.contains(itemId)) {
+                Logger::instance().displayItemSkipped(itemId, skippedReason);
+            }
+        }
         Logger::instance().flushSync();
         sessionBegun = true;
     }

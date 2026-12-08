@@ -22,3 +22,7 @@ void Executer::setRequestedItemCount(int count, bool inputAlreadyFiltered) const
     this->requestedItemCount = std::max(0, count);
     this->inputAlreadyFiltered = inputAlreadyFiltered;
 }
+
+void Executer::setRequestedItemIds(std::vector<std::string> itemIds) const {
+    this->requestedItemIds = std::move(itemIds);
+}

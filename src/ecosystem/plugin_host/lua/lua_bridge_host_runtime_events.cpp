@@ -107,6 +107,7 @@ void LuaBridgeHostRuntime::emitSuccess(const std::string& pluginId) {
 }
 
 void LuaBridgeHostRuntime::emitFailure(const std::string& pluginId, const std::string& message) {
+    m_recentEvents.push_back(PluginEventRecord {.name = "failed", .payload = message});
     if (m_silentRuntimeOutput.load()) {
         return;
     }

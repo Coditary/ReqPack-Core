@@ -315,7 +315,8 @@ bool prepare_requests_for_run(std::vector<Request>& requests, Registry* registry
 std::vector<std::string> collect_request_item_ids(const std::vector<Request>& requests, const Registry& registry) {
     std::vector<std::string> itemIds;
     for (const Request& request : requests) {
-        if (request.action != ActionType::INSTALL && request.action != ActionType::ENSURE) {
+        if (request.action != ActionType::INSTALL && request.action != ActionType::ENSURE &&
+            request.action != ActionType::REMOVE && request.action != ActionType::UPDATE) {
             continue;
         }
         if (request.usesLocalTarget) {

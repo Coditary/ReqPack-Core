@@ -72,7 +72,7 @@ std::optional<int> MutationWorkflow::runEmptyGraphInstallEnsure(const Orchestrat
 }
 
 int MutationWorkflow::runValidatedExecute(const OrchestratorServices& services, Graph* graph,
-                                          const int requestedItemCount) {
+                                          const int requestedItemCount, const std::vector<Request>& requests) {
     Graph* validatedGraph = services.validator->validate(graph);
     if (validatedGraph == nullptr) {
         if (graph != nullptr) {
@@ -83,6 +83,8 @@ int MutationWorkflow::runValidatedExecute(const OrchestratorServices& services, 
     }
     graph = validatedGraph;
     services.executor->setRequestedItemCount(requestedItemCount, false);
+    services.executor->setRequestedItemIds(
+        orchestrator_request_prep::collect_request_item_ids(requests, *services.registry));
     const bool executeOk = services.executor->execute(graph);
     delete graph;
     return executeOk ? 0 : 1;

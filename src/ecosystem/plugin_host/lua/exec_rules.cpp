@@ -4,12 +4,14 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -39,6 +41,66 @@
 #include "ecosystem/plugin_host/lua/exec_rules_engine.h"
 
 namespace {
+
+void emit_event_action(Logger& logger, const std::string& sourceId, const std::string& pluginScope,
+                       const std::string& name, const std::string& payload);
+
+std::string first_meaningful_exec_line(const std::string& text) {
+    std::istringstream stream(text);
+    std::string line;
+    std::string fallback;
+    while (std::getline(stream, line)) {
+        while (!line.empty() && std::isspace(static_cast<unsigned char>(line.front()))) {
+            line.erase(line.begin());
+        }
+        while (!line.empty() && std::isspace(static_cast<unsigned char>(line.back()))) {
+            line.pop_back();
+        }
+        if (line.empty()) {
+            continue;
+        }
+        if (fallback.empty()) {
+            fallback = line;
+        }
+        const std::string lower = [&] {
+            std::string copy = line;
+            std::transform(copy.begin(), copy.end(), copy.begin(), [](unsigned char c) {
+                return static_cast<char>(std::tolower(c));
+            });
+            return copy;
+        }();
+        if (lower.find("error") != std::string::npos || lower.find("externally-managed") != std::string::npos ||
+            lower.find("not found") != std::string::npos || lower.find("failed") != std::string::npos) {
+            return line.size() > 160 ? line.substr(0, 157) + "..." : line;
+        }
+    }
+    if (fallback.size() > 160) {
+        return fallback.substr(0, 157) + "...";
+    }
+    return fallback;
+}
+
+std::string format_exec_failure_reason(const std::string& pluginScope, const ExecResult& result) {
+    std::string detail = first_meaningful_exec_line(result.stderrText);
+    if (detail.empty()) {
+        detail = first_meaningful_exec_line(result.stdoutText);
+    }
+    std::string reason = pluginScope.empty() ? "command" : pluginScope;
+    reason += " exited with code " + std::to_string(result.exitCode);
+    if (!detail.empty()) {
+        reason += ": " + detail;
+    }
+    return reason;
+}
+
+void emit_exec_failure_if_needed(Logger& logger, const std::string& sourceId, const std::string& pluginScope,
+                                 const ExecResult& result) {
+    if (result.success) {
+        return;
+    }
+    emit_event_action(logger, sourceId.empty() ? pluginScope : sourceId, pluginScope, "failed",
+                      format_exec_failure_reason(pluginScope, result));
+}
 
 struct LineAccumulator {
     std::string buffer;
@@ -794,7 +856,9 @@ void warm_privilege_ticket_if_needed() {
 
 ExecResult run_plugin_command(Logger& logger, const std::string& sourceId, const std::string& pluginScope,
                               const std::string& command, const bool silent) {
-    return run_plain_command(logger, pluginScope, command, silent);
+    ExecResult result = run_plain_command(logger, pluginScope, command, silent);
+    emit_exec_failure_if_needed(logger, sourceId, pluginScope, result);
+    return result;
 }
 
 ExecResult run_plugin_command(Logger& logger, const std::string& sourceId, const std::string& pluginScope,
@@ -804,17 +868,26 @@ ExecResult run_plugin_command(Logger& logger, const std::string& sourceId, const
         ruleset = parse_exec_rules(rules);
     } catch (const std::exception& error) {
         log_rule_error(logger, pluginScope, error.what());
-        return ExecResult {.success = false, .exitCode = 1, .stdoutText = {}, .stderrText = error.what()};
+        ExecResult result {.success = false, .exitCode = 1, .stdoutText = {}, .stderrText = error.what()};
+        emit_exec_failure_if_needed(logger, sourceId, pluginScope, result);
+        return result;
     }
 
+    ExecResult result;
     switch (determine_exec_rule_runner_mode(ruleset)) {
     case ExecRuleRunnerMode::Plain:
-        return run_plain_command(logger, pluginScope, command, silent);
+        result = run_plain_command(logger, pluginScope, command, silent);
+        break;
     case ExecRuleRunnerMode::Line:
-        return run_line_command(logger, sourceId, pluginScope, command, ruleset, silent);
+        result = run_line_command(logger, sourceId, pluginScope, command, ruleset, silent);
+        break;
     case ExecRuleRunnerMode::Pty:
-        return run_pty_command(logger, sourceId, pluginScope, command, ruleset, silent);
+        result = run_pty_command(logger, sourceId, pluginScope, command, ruleset, silent);
+        break;
+    default:
+        result = ExecResult {.success = false, .exitCode = 1, .stdoutText = {}, .stderrText = "unknown runner mode"};
+        break;
     }
-
-    return ExecResult {.success = false, .exitCode = 1, .stdoutText = {}, .stderrText = "unknown runner mode"};
+    emit_exec_failure_if_needed(logger, sourceId, pluginScope, result);
+    return result;
 }

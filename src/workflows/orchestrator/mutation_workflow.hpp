@@ -11,5 +11,6 @@ class MutationWorkflow {
                                                          Graph* graph, const std::vector<Request>& requests,
                                                          int requestedItemCount);
 
-    static int runValidatedExecute(const OrchestratorServices& services, Graph* graph, int requestedItemCount);
+    static int runValidatedExecute(const OrchestratorServices& services, Graph* graph, int requestedItemCount,
+                                   const std::vector<Request>& requests);
 };
