@@ -1,7 +1,7 @@
 #include <catch2/catch.hpp>
 
-#include "platform/common/artifact_context.h"
 #include "ecosystem/plugin_host/native_rqp/rqp_plugin.h"
+#include "platform/common/artifact_context.h"
 
 #include <filesystem>
 #include <fstream>
@@ -32,7 +32,7 @@ ArtifactResolveInput base_input() {
     return input;
 }
 
-}  // namespace
+} // namespace
 
 TEST_CASE("artifact types parse and match by prefix", "[unit][artifact]") {
     const ParsedArtifactType cli = parse_artifact_type("app/cli");
@@ -186,8 +186,7 @@ TEST_CASE("artifact scope resolution follows the capability contract", "[unit][a
 }
 
 TEST_CASE("artifact paths keep empty bins and existing library directories", "[unit][artifact]") {
-    const std::filesystem::path root =
-        std::filesystem::temp_directory_path() / "reqpack-artifact-paths-unit";
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "reqpack-artifact-paths-unit";
     std::filesystem::remove_all(root);
     std::filesystem::create_directories(root / "lib" / "pkgconfig");
     std::filesystem::create_directories(root / "include");

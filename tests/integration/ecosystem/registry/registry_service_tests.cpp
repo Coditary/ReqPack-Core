@@ -7,9 +7,9 @@
 
 #include <catch2/catch.hpp>
 
-#include "test_helpers.h"
 #include "ecosystem/registry/registry.h"
 #include "ecosystem/registry/registry_database_store.h"
+#include "test_helpers.h"
 
 namespace {
 
@@ -692,12 +692,11 @@ TEST_CASE("registry bootstrap skips git pull when periodic refresh interval has 
 
     const std::filesystem::path gitLog = tempDir.path() / "git-invocations.log";
     const std::filesystem::path binDir = tempDir.path() / "bin";
-    write_file(binDir / "git",
-               "#!/bin/sh\n"
-               "printf '%s\\n' \"$*\" >> \"" +
-                   gitLog.string() +
-                   "\"\n"
-                   "exec /usr/bin/git \"$@\"\n");
+    write_file(binDir / "git", "#!/bin/sh\n"
+                               "printf '%s\\n' \"$*\" >> \"" +
+                                   gitLog.string() +
+                                   "\"\n"
+                                   "exec /usr/bin/git \"$@\"\n");
     std::filesystem::permissions(binDir / "git", std::filesystem::perms::owner_exec,
                                  std::filesystem::perm_options::add);
     const std::string previousPath = std::getenv("PATH") != nullptr ? std::getenv("PATH") : "";

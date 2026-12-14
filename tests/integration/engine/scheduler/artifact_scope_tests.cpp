@@ -138,7 +138,7 @@ Graph install_graph(const std::string& system, const std::vector<std::string>& f
     return graph;
 }
 
-}  // namespace
+} // namespace
 
 TEST_CASE("executor auto-selects a single plugin scope", "[integration][executor][artifact]") {
     TempDir tempDir {"reqpack-artifact-single"};

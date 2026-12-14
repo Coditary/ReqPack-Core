@@ -1181,9 +1181,9 @@ TEST_CASE("cli parses token vectors and defaults list and outdated to all system
         REQUIRE(listed.size() == 1);
         CHECK(listed.front().action == ActionType::LIST);
         CHECK(listed.front().system == "dnf");
-        CHECK(listed.front().flags ==
-              std::vector<std::string> {"arch=noarch", "type=doc", "__reqpack-artifact:type=devel",
-                                        "__reqpack-artifact:explicit-type=1"});
+        CHECK(listed.front().flags == std::vector<std::string> {"arch=noarch", "type=doc",
+                                                                "__reqpack-artifact:type=devel",
+                                                                "__reqpack-artifact:explicit-type=1"});
         CHECK(listed.front().artifact.typeExplicit);
         CHECK(listed.front().artifact.type == std::optional<std::string> {"devel"});
 
@@ -1571,9 +1571,8 @@ TEST_CASE("cli parses artifact scopes types and project directories", "[unit][cl
     }
 
     SECTION("project directory env cache and group") {
-        const std::vector<Request> requests =
-            cli.parse(std::vector<std::string> {"install", "-C", "/tmp/proj", "-p", "--group", "dev", "npm", "express"},
-                      config);
+        const std::vector<Request> requests = cli.parse(
+            std::vector<std::string> {"install", "-C", "/tmp/proj", "-p", "--group", "dev", "npm", "express"}, config);
         REQUIRE_FALSE(cli.parseFailed());
         REQUIRE(requests.size() == 1);
         CHECK(requests.front().artifact.dir == "/tmp/proj");
