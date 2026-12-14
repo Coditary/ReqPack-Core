@@ -16,7 +16,7 @@ defaults:
 
 jobs:
   format:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Install clang-format
@@ -26,7 +26,7 @@ jobs:
       - run: make format-check
 
   lint:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Checkout Coditary/Shared-Cpp (completion)
@@ -57,7 +57,7 @@ jobs:
           make lint CLANGXX=clang++ REQPACK_CLI_DIR=${{ github.workspace }}/reqpack-cli SOL2_INCLUDE_DIR_OVERRIDE=${{ github.workspace }}/third_party/include
 
   fuzz:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Checkout Coditary/Shared-Cpp (completion)
@@ -89,7 +89,7 @@ jobs:
           make fuzz CLANGXX=clang++ REQPACK_CLI_DIR=${{ github.workspace }}/reqpack-cli SOL2_INCLUDE_DIR_OVERRIDE=${{ github.workspace }}/third_party/include FUZZ_RUNS=8192 FUZZ_MAX_TIME=30 FUZZ_RSS_LIMIT_MB=2048
 
   unit-tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Checkout Coditary/Shared-Cpp (completion)
